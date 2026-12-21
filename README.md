@@ -34,3 +34,7 @@ npm run preview
 ## Deployment (Vercel / Static Host)
 
 Push to GitHub (including `package.json` and `package-lock.json`) and deploy using the Vite preset (`npm run build` -> `dist`).
+
+## Live App
+
+- Live Demo: https://anand0295.github.io/apexlab/
