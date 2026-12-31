@@ -235,25 +235,36 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
 
   return (
     <>
-      <color attach="background" args={['#080a0f']} />
-      <fog attach="fog" args={['#080a0f', 14, 34]} />
-      <ambientLight intensity={0.72} />
-      <directionalLight position={[5, 8, 5]} intensity={1.55} />
-      <directionalLight position={[-6, 3, -4]} intensity={0.7} color="#38bdf8" />
+      <color attach="background" args={['#111827']} />
+      <fog attach="fog" args={['#111827', 16, 38]} />
+      <ambientLight intensity={0.8} />
+      <directionalLight position={[5, 8, 5]} intensity={1.65} />
+      <directionalLight position={[-6, 3, -4]} intensity={0.75} color="#38bdf8" />
 
-      {/* Rolling-Road CFD Floor & Illuminated Chamber Hoops */}
-      <gridHelper args={[24, 30, '#1e293b', '#111622']} position={[0, 0.01, 0]} />
+      {/* Illuminated Full-Scale CFD Chamber Walls & Rolling-Road Belt */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-        <planeGeometry args={[24, 24]} />
-        <meshStandardMaterial color="#0b0e15" roughness={0.6} metalness={0.25} />
+        <planeGeometry args={[28, 28]} />
+        <meshStandardMaterial color="#1b2434" roughness={0.42} metalness={0.35} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+        <planeGeometry args={[2.8, 12.5]} />
+        <meshStandardMaterial color="#0f172a" roughness={0.35} metalness={0.5} />
+      </mesh>
+      <mesh position={[0, 1.55, 7.4]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[3.4, 0.16, 12, 32]} />
+        <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.35} />
+      </mesh>
+      <mesh position={[0, 3.2, -7.2]}>
+        <boxGeometry args={[12, 6.4, 0.4]} />
+        <meshStandardMaterial color="#182232" roughness={0.6} />
       </mesh>
       <instancedMesh ref={beltRef} args={[beltBarGeo, undefined, ROAD_BELT_COUNT]}>
-        <meshBasicMaterial color="#1e293b" transparent opacity={0.65} />
+        <meshBasicMaterial color="#38bdf8" transparent opacity={0.45} />
       </instancedMesh>
-      {[-4.2, 0, 4.2].map((rz) => (
+      {[-4.2, -1.4, 1.4, 4.2].map((rz) => (
         <mesh key={rz} position={[0, 1.55, rz]}>
-          <torusGeometry args={[2.95, 0.045, 10, 48, Math.PI]} />
-          <meshStandardMaterial color="#1f2937" emissive="#0ea5e9" emissiveIntensity={0.28} />
+          <torusGeometry args={[3.15, 0.055, 10, 48, Math.PI]} />
+          <meshStandardMaterial color="#334155" emissive="#0ea5e9" emissiveIntensity={0.35} />
         </mesh>
       ))}
 
