@@ -1,6 +1,6 @@
 # ApexLab — Interactive Motorsport Race Engineering Simulator
 
-**Live 3D Web App:** [https://anand0295.github.io/ApexLab/](https://anand0295.github.io/ApexLab/)  
+**Live 3D Web App:** [https://anand0295.github.io/apexlab/](https://anand0295.github.io/apexlab/)  
 **Pit-Wall Telemetry Suite:** [https://anand0295.github.io/F1-Race-Engineering-Command-Centre/](https://anand0295.github.io/F1-Race-Engineering-Command-Centre/)
 
 ApexLab is a fully client-side, interactive 3D motorsport race engineering simulator built with **React**, **TypeScript**, **Vite**, **Three.js / React Three Fiber / Drei**, and **Recharts**. Users step into the role of a race engineer to explore aerodynamics, vehicle setup, live telemetry, and race strategy on the fictional **5.24 km ApexLab Circuit** across four downloadable 3D team GLB chassis (**Red Bull**, **Mercedes-AMG**, **McLaren**, and **Williams**).
