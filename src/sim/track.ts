@@ -12,26 +12,22 @@ export interface TrackSample {
   sector: 1 | 2 | 3;
 }
 
-// Fictional closed high-speed & technical ApexLab Grand Prix Circuit (~5.24 km scaled cleanly to 3D scene meters)
+// Complete 40-waypoint closed centerline extracted 1:1 from downloaded RaceTrack.glb (scale=100 -> real track meters)
 const WAYPOINTS: [number, number, number][] = [
-  [0, 0, -210],
-  [0, 0, 0],
-  [0, 0.4, 210],        // Long Main Straight (DRS zone)
-  [26, 0.9, 280],       // Turn 1 Heavy Braking Hairpin
-  [105, 1.4, 275],
-  [145, 2.8, 195],      // Uphill Sweep
-  [95, 3.6, 110],       // Turn 3 Technical Right
-  [155, 4.2, 35],       // Fast Chicane Entry
-  [230, 3.5, -20],
-  [265, 2.2, -110],     // Back Straight
-  [215, 1.5, -205],     // Turn 6 Tight Hairpin
-  [130, 1.0, -175],
-  [85, 0.8, -245],      // High-downforce Turn 8 Sweeper
-  [15, 0.2, -265],      // Final Corner onto Main Straight
+  [59.6, 0.48, 94.28], [122.36, 0.48, 93.99], [174.36, 0.48, 87.94], [216.41, 0.48, 82.2],
+  [226.73, 0.48, 65.4], [225.55, 0.48, 30.22], [215.16, 0.48, -6.01], [194.18, 0.48, -36.87],
+  [158.87, 0.48, -51.32], [126.43, 0.48, -40.09], [103.03, 0.48, -17.32], [58.48, 0.48, -8.48],
+  [4.8, 0.48, 0.85], [-60.06, 0.48, 4.91], [-124.53, 0.48, 11.99], [-132.72, 0.48, 24.67],
+  [-117.51, 0.48, 33.57], [-67.26, 0.48, 34.96], [-54.88, 0.48, 48.09], [-68.34, 0.48, 59.45],
+  [-127.52, 0.48, 65.09], [-137.97, 0.48, 78.1], [-127.21, 0.48, 90.58], [-64.61, 0.48, 93.04],
+  [-27.6, 0.48, 84.16], [-18.43, 0.48, 59.12], [-11.97, 0.48, 36.06], [20.06, 0.48, 24.5],
+  [80.54, 0.48, 21.52], [116.91, 0.48, 17.54], [149.66, 0.48, -0.04], [172.36, 0.48, -2.46],
+  [193.1, 0.48, 12.85], [194.3, 0.48, 41.61], [169.62, 0.48, 56.94], [115.72, 0.48, 57.04],
+  [54.15, 0.48, 58.39], [27.43, 0.48, 68.71], [22.5, 0.48, 86.04], [37.74, 0.48, 93.5],
 ];
 
 const CONTROL_VECTORS = WAYPOINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z));
-export const TRACK_CURVE = new THREE.CatmullRomCurve3(CONTROL_VECTORS, true, 'catmullrom', 0.45);
+export const TRACK_CURVE = new THREE.CatmullRomCurve3(CONTROL_VECTORS, true, 'catmullrom', 0.35);
 export const SCENE_LENGTH_M = TRACK_CURVE.getLength();
 export const TRACK_LENGTH_M = 5240; // Scaled racing circuit length (5.24 km)
 export const LENGTH_SCALE = TRACK_LENGTH_M / SCENE_LENGTH_M;

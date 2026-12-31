@@ -1,6 +1,7 @@
-import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei';
+import { ContactShadows, Environment, Lightformer, OrbitControls, useGLTF } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
-import React from 'react';
+import React, { useMemo } from 'react';
+import * as THREE from 'three';
 import type { CarPartId, CarSetup, LiveryId } from '../../sim/types';
 import { CAR_PART_INFO } from '../three/carParts';
 import { RaceCar3D } from '../three/RaceCar3D';
@@ -21,6 +22,21 @@ const PART_LIST: { id: CarPartId; label: string }[] = [
   { id: 'brakes', label: 'Brakes' },
   { id: 'tires', label: 'Tires' },
 ];
+
+const GarageBayModel: React.FC = () => {
+  const { scene } = useGLTF('./models/world/garage-bay.glb');
+  const bay = useMemo(() => {
+    const c = scene.clone(true);
+    // Align satin mineral epoxy floor (~y = -0.085) cleanly at y = -0.02 and center around car
+    c.scale.setScalar(0.58);
+    c.position.set(1.5, 0.05, 0.8);
+    c.traverse((m) => {
+      if ((m as THREE.Mesh).isMesh) m.receiveShadow = true;
+    });
+    return c;
+  }, [scene]);
+  return <primitive object={bay} />;
+};
 
 export const GarageView: React.FC<GarageViewProps> = ({
   setup,
@@ -54,8 +70,8 @@ export const GarageView: React.FC<GarageViewProps> = ({
       <div className="canvas-box">
         <Canvas shadows camera={{ position: [4.2, 2.0, 4.4], fov: 40 }}>
           <color attach="background" args={['#141923']} />
-          <fog attach="fog" args={['#141923', 14, 34]} />
-          <ambientLight intensity={0.7} />
+          <fog attach="fog" args={['#141923', 18, 42]} />
+          <ambientLight intensity={0.85} />
           <spotLight
             position={[6, 9, 6]}
             angle={0.45}
@@ -70,37 +86,8 @@ export const GarageView: React.FC<GarageViewProps> = ({
             <Lightformer form="rect" intensity={1.6} position={[6, 3, 0]} scale={[8, 2, 1]} rotation={[0, -Math.PI / 2, 0]} color="#fca5a5" />
           </Environment>
 
-          {/* F1 Team Pit Garage Floor, Telemetry Walls, Light Canopy & Slick Tyre Racks */}
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]} receiveShadow>
-            <planeGeometry args={[28, 28]} />
-            <meshStandardMaterial color="#1e2636" roughness={0.28} metalness={0.25} />
-          </mesh>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
-            <ringGeometry args={[2.9, 3.08, 48]} />
-            <meshBasicMaterial color="#e10600" transparent opacity={0.65} />
-          </mesh>
-          <mesh position={[0, 3.8, -5.8]}>
-            <boxGeometry args={[18, 7.6, 0.35]} />
-            <meshStandardMaterial color="#1b2230" roughness={0.65} />
-          </mesh>
-          <mesh position={[0, 3.6, -5.58]}>
-            <boxGeometry args={[6.4, 2.2, 0.08]} />
-            <meshStandardMaterial color="#0284c7" emissive="#0ea5e9" emissiveIntensity={0.45} />
-          </mesh>
-          <mesh position={[-5.8, 3.8, 0]}>
-            <boxGeometry args={[0.35, 7.6, 18]} />
-            <meshStandardMaterial color="#18202c" roughness={0.65} />
-          </mesh>
-          <mesh position={[0, 5.2, 0]}>
-            <boxGeometry args={[5.5, 0.14, 7.5]} />
-            <meshStandardMaterial color="#f8fafc" emissive="#e0f2fe" emissiveIntensity={1.1} />
-          </mesh>
-          {[-4.5, -3.9, -3.3].map((tz, i) => (
-            <mesh key={i} position={[-4.9, 0.45, tz]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.36, 0.36, 0.38, 16]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.8} />
-            </mesh>
-          ))}
+          {/* Downloaded Real F1 Garage Bay GLB */}
+          <GarageBayModel />
 
           <RaceCar3D
             setup={setup}

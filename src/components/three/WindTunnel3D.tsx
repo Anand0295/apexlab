@@ -1,4 +1,4 @@
-import { Line, OrbitControls } from '@react-three/drei';
+import { Line, OrbitControls, useGLTF } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -233,40 +233,43 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
   const rearArrowLen = Math.min(2.4, Math.max(0.25, aero.rearDownforceN / 4200));
   const dragArrowLen = Math.min(2.4, Math.max(0.25, aero.dragN / 2200));
 
+  const gantryGltf = useGLTF('./models/world/kit_fia_gantry.glb');
+  const garageBayGltf = useGLTF('./models/world/garage-bay.glb');
+
+  const { bayModel, archFront, archRear } = useMemo(() => {
+    const bay = garageBayGltf.scene.clone(true);
+    bay.scale.setScalar(0.65);
+    bay.position.set(1.5, 0.05, 0.8);
+    bay.traverse((m) => {
+      if ((m as THREE.Mesh).isMesh) m.receiveShadow = true;
+    });
+
+    const aF = gantryGltf.scene.clone(true);
+    aF.scale.setScalar(0.32);
+    aF.position.set(0, 0.58, 3.8);
+
+    const aR = gantryGltf.scene.clone(true);
+    aR.scale.setScalar(0.32);
+    aR.position.set(0, 0.58, -3.8);
+
+    return { bayModel: bay, archFront: aF, archRear: aR };
+  }, [garageBayGltf.scene, gantryGltf.scene]);
+
   return (
     <>
       <color attach="background" args={['#111827']} />
-      <fog attach="fog" args={['#111827', 16, 38]} />
-      <ambientLight intensity={0.8} />
+      <fog attach="fog" args={['#111827', 16, 40]} />
+      <ambientLight intensity={0.85} />
       <directionalLight position={[5, 8, 5]} intensity={1.65} />
       <directionalLight position={[-6, 3, -4]} intensity={0.75} color="#38bdf8" />
 
-      {/* Illuminated Full-Scale CFD Chamber Walls & Rolling-Road Belt */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-        <planeGeometry args={[28, 28]} />
-        <meshStandardMaterial color="#1b2434" roughness={0.42} metalness={0.35} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
-        <planeGeometry args={[2.8, 12.5]} />
-        <meshStandardMaterial color="#0f172a" roughness={0.35} metalness={0.5} />
-      </mesh>
-      <mesh position={[0, 1.55, 7.4]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[3.4, 0.16, 12, 32]} />
-        <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.35} />
-      </mesh>
-      <mesh position={[0, 3.2, -7.2]}>
-        <boxGeometry args={[12, 6.4, 0.4]} />
-        <meshStandardMaterial color="#182232" roughness={0.6} />
-      </mesh>
+      {/* Downloaded Real F1 Bay & FIA Aero Rig Portals */}
+      <primitive object={bayModel} />
+      <primitive object={archFront} />
+      <primitive object={archRear} />
       <instancedMesh ref={beltRef} args={[beltBarGeo, undefined, ROAD_BELT_COUNT]}>
         <meshBasicMaterial color="#38bdf8" transparent opacity={0.45} />
       </instancedMesh>
-      {[-4.2, -1.4, 1.4, 4.2].map((rz) => (
-        <mesh key={rz} position={[0, 1.55, rz]}>
-          <torusGeometry args={[3.15, 0.055, 10, 48, Math.PI]} />
-          <meshStandardMaterial color="#334155" emissive="#0ea5e9" emissiveIntensity={0.35} />
-        </mesh>
-      ))}
 
       {/* Downloaded Internet 3D F1 Chassis spinning on Rolling Road */}
       <RaceCar3D setup={setup} livery={livery} livePoseRef={tunnelPoseRef} />
