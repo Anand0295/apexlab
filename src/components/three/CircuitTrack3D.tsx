@@ -96,22 +96,22 @@ function makeGrassTexture() {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#2d5222';
+  ctx.fillStyle = '#2b4d22';
   ctx.fillRect(0, 0, 512, 512);
   for (let y = 0; y < 512; y += 32) {
-    ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(74, 128, 44, 0.35)' : 'rgba(28, 56, 20, 0.25)';
+    ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(74, 128, 44, 0.14)' : 'rgba(24, 48, 18, 0.14)';
     ctx.fillRect(0, y, 512, 32);
   }
-  for (let i = 0; i < 4000; i++) {
+  for (let i = 0; i < 6500; i++) {
     const gx = (i * 197 + 13) % 512;
     const gy = (i * 311 + 29) % 512;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(122,168,72,0.22)' : 'rgba(20,42,16,0.26)';
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(116,158,68,0.18)' : 'rgba(18,38,14,0.2)';
     ctx.fillRect(gx, gy, 3, 2);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(42, 42);
+  tex.repeat.set(48, 48);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -490,10 +490,10 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     if (cameraMode === 'chase') {
       desiredCamPos
         .copy(pose.pos)
-        .addScaledVector(pose.tangent, -10.5)
-        .add(new THREE.Vector3(0, 3.4, 0));
-      camera.position.lerp(desiredCamPos, 0.14);
-      lookTargetVec.copy(aheadPose.pos).add(new THREE.Vector3(0, 0.9, 0));
+        .addScaledVector(pose.tangent, -6.4)
+        .add(new THREE.Vector3(0, 2.15, 0));
+      camera.position.lerp(desiredCamPos, 0.28);
+      lookTargetVec.copy(aheadPose.pos).add(new THREE.Vector3(0, 0.72, 0));
       camera.lookAt(lookTargetVec);
     } else if (cameraMode === 'onboard') {
       desiredCamPos
