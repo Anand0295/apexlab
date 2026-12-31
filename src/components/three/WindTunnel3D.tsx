@@ -245,12 +245,12 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     });
 
     const aF = gantryGltf.scene.clone(true);
-    aF.scale.setScalar(0.32);
-    aF.position.set(0, 0.58, 3.8);
+    aF.scale.setScalar(0.36);
+    aF.position.set(0, 0.65, 7.2);
 
     const aR = gantryGltf.scene.clone(true);
-    aR.scale.setScalar(0.32);
-    aR.position.set(0, 0.58, -3.8);
+    aR.scale.setScalar(0.36);
+    aR.position.set(0, 0.65, -7.2);
 
     return { bayModel: bay, archFront: aF, archRear: aR };
   }, [garageBayGltf.scene, gantryGltf.scene]);

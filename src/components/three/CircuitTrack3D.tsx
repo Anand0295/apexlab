@@ -132,7 +132,7 @@ const StadiumArchitectureAndCrowd: React.FC = () => {
     const crowdSlots: CrowdSlot[] = [];
 
     const s0 = TRACK_SAMPLES[0];
-    const gantry = groundGlbClone(gantryGltf.scene, 0.72);
+    const gantry = groundGlbClone(gantryGltf.scene, 0.88);
     gantry.position.x = s0.pos.x;
     gantry.position.z = s0.pos.z;
     gantry.rotation.y = Math.atan2(s0.tangent.x, s0.tangent.z);
@@ -148,29 +148,32 @@ const StadiumArchitectureAndCrowd: React.FC = () => {
     lightsArch.rotation.y = Math.atan2(drsSample.tangent.x, drsSample.tangent.z) - Math.PI / 2;
     propsGroup.push(lightsArch);
 
-    const pMid = sampleTrackAt(0.015);
-    const paddock = groundGlbClone(paddockGltf.scene, 0.85);
-    paddock.position.x = pMid.pos.x + pMid.normal.x * 24;
-    paddock.position.z = pMid.pos.z + pMid.normal.z * 24;
+    // Place Paddock cleanly on OUTSIDE of main straight (Z ~ 124, completely clear of infield hairpin at Z ~ 58!)
+    const pMid = sampleTrackAt(0.02);
+    const paddock = groundGlbClone(paddockGltf.scene, 0.82);
+    paddock.position.x = pMid.pos.x - pMid.normal.x * 26;
+    paddock.position.z = pMid.pos.z - pMid.normal.z * 26;
     paddock.rotation.y = Math.atan2(pMid.tangent.x, pMid.tangent.z) + Math.PI / 2;
-    if (minDistToTrack(paddock.position.x, paddock.position.z) >= 16) {
+    if (minDistToTrack(paddock.position.x, paddock.position.z) >= 18) {
       propsGroup.push(paddock);
     }
 
     const standSpots = [
-      { u: 0.04, side: -1, dist: 24 },
-      { u: 0.19, side: 1, dist: 24 },
-      { u: 0.34, side: -1, dist: 24 },
-      { u: 0.56, side: 1, dist: 24 },
-      { u: 0.82, side: 1, dist: 24 },
+      { u: 0.055, side: -1, dist: 28 },
+      { u: 0.21, side: 1, dist: 26 },
+      { u: 0.36, side: -1, dist: 27 },
+      { u: 0.57, side: 1, dist: 26 },
+      { u: 0.82, side: 1, dist: 26 },
     ];
     const placedStands: { x: number; z: number }[] = [];
     standSpots.forEach((sp) => {
       const s = sampleTrackAt(sp.u);
       const sx = s.pos.x + s.normal.x * sp.side * sp.dist;
       const sz = s.pos.z + s.normal.z * sp.side * sp.dist;
-      if (minDistToTrack(sx, sz) < 16) return;
-      if (placedStands.some((p) => Math.hypot(p.x - sx, p.z - sz) < 38)) return;
+      const endA = { x: sx + s.tangent.x * 16, z: sz + s.tangent.z * 16 };
+      const endB = { x: sx - s.tangent.x * 16, z: sz - s.tangent.z * 16 };
+      if (minDistToTrack(sx, sz) < 19 || minDistToTrack(endA.x, endA.z) < 16 || minDistToTrack(endB.x, endB.z) < 16) return;
+      if (placedStands.some((p) => Math.hypot(p.x - sx, p.z - sz) < 42)) return;
 
       const yaw = Math.atan2(-s.normal.x * sp.side, -s.normal.z * sp.side);
       const gs = groundGlbClone(grandstandGltf.scene, 0.95);
