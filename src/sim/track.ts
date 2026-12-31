@@ -9,6 +9,7 @@ export interface TrackSample {
   normal: THREE.Vector3; // lateral horizontal vector (right-hand)
   curvature: number; // signed curvature (1/m)
   absCurvature: number;
+  racingOffset: number; // smooth out-in-out F1 racing line lateral offset (m)
   sector: 1 | 2 | 3;
 }
 
@@ -71,6 +72,7 @@ function buildTrackSamples(): TrackSample[] {
       normal,
       curvature: rawCurv,
       absCurvature: Math.abs(rawCurv),
+      racingOffset: 0,
       sector: u < 0.33 ? 1 : u < 0.67 ? 2 : 3,
     });
   }
@@ -90,6 +92,43 @@ function buildTrackSamples(): TrackSample[] {
     }
   }
 
+  // Build authentic Out-In-Out F1 racing line across the ~13m road width (±4.4m usable lane)
+  const rawLat = new Array<number>(TRACK_SAMPLE_COUNT).fill(0);
+  for (let i = 0; i < TRACK_SAMPLE_COUNT; i++) {
+    let entryTurn = 0;
+    for (let k = 10; k <= 28; k++) {
+      entryTurn += samples[(i + k) % TRACK_SAMPLE_COUNT].curvature;
+    }
+    entryTurn /= 19;
+
+    let exitTurn = 0;
+    for (let k = 10; k <= 26; k++) {
+      exitTurn += samples[(i - k + TRACK_SAMPLE_COUNT) % TRACK_SAMPLE_COUNT].curvature;
+    }
+    exitTurn /= 17;
+
+    const apexTurn = samples[i].curvature;
+    // Clip inside (+sign) at corner apex, swing outside (-sign) during braking entry and exit washout
+    const lat = apexTurn * 380 - entryTurn * 185 - exitTurn * 165;
+    rawLat[i] = Math.max(-4.35, Math.min(4.35, lat));
+  }
+
+  // Multi-pass Gaussian smoothing so lateral transitions carve silky sweeping lines
+  for (let pass = 0; pass < 6; pass++) {
+    const nextLat = [...rawLat];
+    for (let i = 0; i < TRACK_SAMPLE_COUNT; i++) {
+      let acc = 0;
+      for (let k = -6; k <= 6; k++) {
+        acc += rawLat[(i + k + TRACK_SAMPLE_COUNT) % TRACK_SAMPLE_COUNT];
+      }
+      nextLat[i] = acc / 13;
+    }
+    for (let i = 0; i < TRACK_SAMPLE_COUNT; i++) rawLat[i] = nextLat[i];
+  }
+  for (let i = 0; i < TRACK_SAMPLE_COUNT; i++) {
+    samples[i].racingOffset = Math.max(-4.4, Math.min(4.4, rawLat[i]));
+  }
+
   return samples;
 }
 
@@ -101,11 +140,12 @@ export function sampleTrackAt(u: number): TrackSample {
   return TRACK_SAMPLES[idx];
 }
 
-export function interpolateTrackPose(u: number): {
+export function interpolateTrackPose(u: number, extraLateralOffset = 0): {
   pos: THREE.Vector3;
   tangent: THREE.Vector3;
   normal: THREE.Vector3;
   curvature: number;
+  racingOffset: number;
   sector: 1 | 2 | 3;
 } {
   const normU = ((u % 1) + 1) % 1;
@@ -120,6 +160,9 @@ export function interpolateTrackPose(u: number): {
   const tangent = new THREE.Vector3().lerpVectors(s0.tangent, s1.tangent, frac).normalize();
   const normal = new THREE.Vector3().lerpVectors(s0.normal, s1.normal, frac).normalize();
   const curvature = s0.curvature + (s1.curvature - s0.curvature) * frac;
+  const racingOffset = s0.racingOffset + (s1.racingOffset - s0.racingOffset) * frac;
+  const clampedOffset = Math.max(-4.85, Math.min(4.85, racingOffset + extraLateralOffset));
+  pos.addScaledVector(normal, clampedOffset);
 
-  return { pos, tangent, normal, curvature, sector: s0.sector };
+  return { pos, tangent, normal, curvature, racingOffset: clampedOffset, sector: s0.sector };
 }

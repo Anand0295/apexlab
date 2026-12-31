@@ -347,6 +347,82 @@ const BroadcastHelicopter: React.FC = () => {
   );
 };
 
+const ALL_LIVERIES: LiveryId[] = ['redbull', 'mercedes', 'mclaren', 'williams'];
+
+const RivalRacePack: React.FC<{
+  playerLivery: LiveryId;
+  setup: CarSetup;
+  paused: boolean;
+  simSpeed: 1 | 2 | 4;
+  physicsRef: React.MutableRefObject<LivePhysicsState>;
+}> = ({ playerLivery, setup, paused, simSpeed, physicsRef }) => {
+  const rivals = useMemo(
+    () => ALL_LIVERIES.filter((l) => l !== playerLivery),
+    [playerLivery]
+  );
+  const groupRefs = useRef<(THREE.Group | null)[]>([null, null, null]);
+  const clockRef = useRef(0);
+  const poseRefs = useRef<CarLivePose[]>([
+    { speedMs: 68, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false },
+    { speedMs: 66, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false },
+    { speedMs: 64, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false },
+  ]);
+  const lookVec = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    if (!paused) clockRef.current += dt * simSpeed;
+    const t = clockRef.current;
+    const baseU = physicsRef.current.u;
+
+    rivals.forEach((_, idx) => {
+      const grp = groupRefs.current[idx];
+      if (!grp) return;
+
+      // Dynamic battle spacing: slipstream pull-up on straights + inside dive in braking zones
+      const battleWave = Math.sin(t * 0.42 + idx * 2.15) * 0.008;
+      const rivalU = baseU + (idx === 0 ? 0.008 : idx === 1 ? -0.011 : -0.022) + battleWave;
+      const weave = Math.sin(t * 0.95 + idx * 1.9) * 2.15 + (idx % 2 === 0 ? 1.25 : -1.25);
+
+      const rp = interpolateTrackPose(rivalU, weave);
+      const rpNext = interpolateTrackPose(rivalU + 6 / TRACK_LENGTH_M, weave);
+      grp.position.copy(rp.pos);
+      grp.position.y += 0.02;
+      lookVec.copy(rpNext.pos);
+      grp.lookAt(lookVec.x, rp.pos.y + 0.02, lookVec.z);
+
+      const live = poseRefs.current[idx];
+      const absC = Math.abs(rp.curvature);
+      const inCorner = absC > 0.004;
+      live.speedMs = inCorner ? Math.max(24, 72 - absC * 2800) : 86;
+      live.brakePct = inCorner && rpNext && Math.abs(rpNext.curvature) > absC ? 65 : 0;
+      live.pitchRad = live.brakePct > 0 ? 0.024 : -0.008;
+      live.rollRad = Math.max(-0.045, Math.min(0.045, rp.curvature * 1.9));
+      live.steerRad = Math.max(-0.26, Math.min(0.26, rp.curvature * 11));
+      live.drsActive = !inCorner && live.speedMs > 76;
+    });
+  });
+
+  return (
+    <>
+      {rivals.map((rvLivery, idx) => (
+        <group
+          key={rvLivery}
+          ref={(el) => {
+            groupRefs.current[idx] = el;
+          }}
+        >
+          <RaceCar3D
+            setup={setup}
+            livery={rvLivery}
+            livePoseRef={{ current: poseRefs.current[idx] } as React.MutableRefObject<CarLivePose>}
+          />
+        </group>
+      ))}
+    </>
+  );
+};
+
 export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
   setup,
   livery,
@@ -389,20 +465,23 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     carPoseRef.current.drsActive = st.drsActive;
     carPoseRef.current.frontLockup = st.frontLockup;
 
-    const pose = interpolateTrackPose(st.u);
-    const aheadPose = interpolateTrackPose(st.u + 14 / TRACK_LENGTH_M);
+    // Carve smooth Out-In-Out racing line trajectory rather than staying locked on center line
+    const pose = interpolateTrackPose(st.u, 0);
+    const nextLinePose = interpolateTrackPose(st.u + 6 / TRACK_LENGTH_M, 0);
+    const aheadPose = interpolateTrackPose(st.u + 15 / TRACK_LENGTH_M, 0);
+    const lineFwd = new THREE.Vector3().subVectors(nextLinePose.pos, pose.pos).normalize();
 
     if (carRootRef.current) {
       carRootRef.current.position.copy(pose.pos);
       carRootRef.current.position.y += 0.02;
-      lookTargetVec.copy(pose.pos).addScaledVector(pose.tangent, 10);
+      lookTargetVec.copy(nextLinePose.pos);
       carRootRef.current.lookAt(lookTargetVec.x, pose.pos.y + 0.02, lookTargetVec.z);
     }
 
     if (cameraMode === 'chase') {
       desiredCamPos
         .copy(pose.pos)
-        .addScaledVector(pose.tangent, -7.2)
+        .addScaledVector(lineFwd, -7.2)
         .add(new THREE.Vector3(0, 2.35, 0));
       camera.position.lerp(desiredCamPos, 0.28);
       lookTargetVec.copy(aheadPose.pos).add(new THREE.Vector3(0, 0.78, 0));
@@ -459,6 +538,7 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
         <group ref={carRootRef}>
           <RaceCar3D setup={setup} livery={livery} livePoseRef={carPoseRef} />
         </group>
+        <RivalRacePack playerLivery={livery} setup={setup} paused={paused} simSpeed={simSpeed} physicsRef={physicsRef} />
       </Suspense>
     </>
   );
