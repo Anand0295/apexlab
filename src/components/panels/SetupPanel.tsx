@@ -5,6 +5,7 @@ import {
   COMPOUND_SPECS,
   formatLapTime,
   predictSetupLapTime,
+  TEAM_SPECS,
 } from '../../sim/physicsModel';
 import type { CarSetup, LiveryId, TireCompound } from '../../sim/types';
 
@@ -24,10 +25,11 @@ export const SetupPanel: React.FC<SetupPanelProps> = ({
   onLiveryChange,
 }) => {
   const [pinnedSetup, setPinnedSetup] = useState<CarSetup | null>(null);
-  const prediction = React.useMemo(() => predictSetupLapTime(setup), [setup]);
+  const teamSpec = TEAM_SPECS[livery];
+  const prediction = React.useMemo(() => predictSetupLapTime(setup, undefined, undefined, 8, false, livery), [setup, livery]);
   const pinnedPred = React.useMemo(
-    () => (pinnedSetup ? predictSetupLapTime(pinnedSetup) : null),
-    [pinnedSetup]
+    () => (pinnedSetup ? predictSetupLapTime(pinnedSetup, undefined, undefined, 8, false, livery) : null),
+    [pinnedSetup, livery]
   );
 
   const delta = pinnedPred
@@ -242,6 +244,8 @@ export const SetupPanel: React.FC<SetupPanelProps> = ({
       </div>
 
       <div className="setup-explain-box">
+        <span className="section-mini-lbl">{teamSpec.shortName.toUpperCase()} CHASSIS PROFILE</span>
+        <p style={{ color: '#e2e8f0', marginBottom: '0.35rem' }}>{teamSpec.summary}</p>
         <span className="section-mini-lbl">ENGINEERING TAKEAWAY</span>
         {prediction.explanation.map((line, i) => (
           <p key={i}>{line}</p>

@@ -1,5 +1,5 @@
 import { Canvas } from '@react-three/fiber';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { Flag, Pause, Play, RotateCcw } from 'lucide-react';
 import React from 'react';
 import type {
   CarSetup,
@@ -76,6 +76,18 @@ export const CircuitView: React.FC<CircuitViewProps> = ({
             ))}
           </div>
 
+          <button
+            type="button"
+            className="action-btn"
+            style={{ borderColor: '#f59e0b', color: '#fbbf24' }}
+            onClick={() => {
+              physicsRef.current.pitRequested = true;
+            }}
+            title="Schedule a live Pit Stop with animated pit crew at the next main straight"
+          >
+            <Flag size={14} />
+            Box This Lap
+          </button>
           <button type="button" className="action-btn" onClick={onTogglePause}>
             {paused ? <Play size={14} /> : <Pause size={14} />}
             {paused ? 'Resume' : 'Pause'}

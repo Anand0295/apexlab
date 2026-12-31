@@ -3,13 +3,74 @@ import type {
   AeroReadout,
   CarSetup,
   LapPrediction,
+  LiveryId,
   LivePhysicsState,
   StrategyLapPoint,
   StrategyPlan,
   StrategyResult,
+  TeamSpec,
   TireCompound,
   WeatherScenario,
 } from './types';
+
+export const TEAM_SPECS: Record<LiveryId, TeamSpec> = {
+  redbull: {
+    id: 'redbull',
+    name: 'Red Bull RB-26 Spec',
+    shortName: 'Red Bull',
+    accent: '#ef4444',
+    floorClMult: 1.055,
+    wingClMult: 1.02,
+    dragMult: 0.968,
+    powerKw: 652,
+    mechGripMult: 1.008,
+    wearMult: 1.02,
+    brakeMult: 1.01,
+    summary: 'Peak Venturi floor efficiency & high-speed cornering stability.',
+  },
+  mercedes: {
+    id: 'mercedes',
+    name: 'Mercedes-AMG W-26 Spec',
+    shortName: 'Mercedes',
+    accent: '#14b8a6',
+    floorClMult: 1.01,
+    wingClMult: 1.01,
+    dragMult: 1.012,
+    powerKw: 646,
+    mechGripMult: 1.026,
+    wearMult: 0.90,
+    brakeMult: 1.025,
+    summary: 'Superior mechanical compliance, braking bite & longest tyre life (-10% wear).',
+  },
+  mclaren: {
+    id: 'mclaren',
+    name: 'McLaren MCL-26 Spec',
+    shortName: 'McLaren',
+    accent: '#f97316',
+    floorClMult: 1.035,
+    wingClMult: 1.048,
+    dragMult: 0.992,
+    powerKw: 649,
+    mechGripMult: 1.02,
+    wearMult: 0.95,
+    brakeMult: 1.012,
+    summary: 'Highest wing downforce density & balanced rotation through slow/medium corners.',
+  },
+  williams: {
+    id: 'williams',
+    name: 'Williams FW-26 Spec',
+    shortName: 'Williams',
+    accent: '#3b82f6',
+    floorClMult: 0.955,
+    wingClMult: 0.94,
+    dragMult: 0.910,
+    powerKw: 645,
+    mechGripMult: 0.985,
+    wearMult: 1.06,
+    brakeMult: 0.99,
+    summary: 'Slippery low-drag aero envelope delivering maximum straight-line Vmax.',
+  },
+};
 
 export const AIR_DENSITY = 1.225; // kg/m^3
 export const DRY_CAR_MASS_KG = 798;
@@ -101,18 +162,23 @@ export const BASELINE_SETUP: CarSetup = {
  * - More front/rear wing adds downforce (ClA) and drag (CdA).
  * - Downforce and drag scale with the square of speed (0.5 * rho * C * v^2).
  */
-export function computeAeroForces(setup: CarSetup, speedKmh: number): AeroReadout {
+export function computeAeroForces(
+  setup: CarSetup,
+  speedKmh: number,
+  livery: LiveryId = 'redbull'
+): AeroReadout {
   const v = Math.max(0, speedKmh) / 3.6;
   const q = 0.5 * AIR_DENSITY * v * v;
+  const team = TEAM_SPECS[livery];
 
-  // Venturi floor provides ~52% of base downforce, modified slightly by ride-height suspension stiffness
-  const floorClA = 1.95 + (setup.suspensionStiffness - 5) * 0.04;
-  const frontClA = 0.65 + setup.frontWing * 0.075;
-  const rearClA = 0.72 + setup.rearWing * 0.088;
+  // Venturi floor provides ~52% of base downforce, modified by chassis floor efficiency & suspension stiffness
+  const floorClA = (1.95 + (setup.suspensionStiffness - 5) * 0.04) * team.floorClMult;
+  const frontClA = (0.65 + setup.frontWing * 0.075) * team.wingClMult;
+  const rearClA = (0.72 + setup.rearWing * 0.088) * team.wingClMult;
   const clA = floorClA + frontClA + rearClA;
 
-  // Base chassis drag + induced wing drag
-  const cdA = 0.72 + setup.frontWing * 0.02 + setup.rearWing * 0.036;
+  // Base chassis drag + induced wing drag scaled by team aero efficiency
+  const cdA = (0.72 + setup.frontWing * 0.02 + setup.rearWing * 0.036) * team.dragMult;
 
   const frontLoadBias = (frontClA + floorClA * 0.44) / Math.max(clA, 0.01);
   const downforceN = q * clA;
@@ -140,9 +206,11 @@ export function computeTireGrip(
   setup: CarSetup,
   avgTempC: number,
   wearPct: number,
-  wetnessOverride?: number
+  wetnessOverride?: number,
+  livery: LiveryId = 'redbull'
 ): { muEff: number; tempPenalty: number; rainFactor: number; wearPenalty: number } {
   const spec = COMPOUND_SPECS[setup.compound];
+  const team = TEAM_SPECS[livery];
   const wetness = Math.max(0, Math.min(100, wetnessOverride ?? setup.trackWetness)) / 100;
 
   // Pressure effect: optimum around 22.0 psi
@@ -168,7 +236,7 @@ export function computeTireGrip(
   const wearFrac = Math.max(0, Math.min(100, wearPct)) / 100;
   const wearPenalty = 1 - wearFrac * 0.11 - Math.max(0, wearFrac - 0.65) * 0.25;
 
-  const muEff = spec.baseMu * pressurePenalty * tempPenalty * rainFactor * wearPenalty;
+  const muEff = spec.baseMu * team.mechGripMult * pressurePenalty * tempPenalty * rainFactor * wearPenalty;
   return { muEff, tempPenalty, rainFactor, wearPenalty };
 }
 
@@ -181,12 +249,14 @@ export function predictSetupLapTime(
   fuelKg = BASELINE_FUEL_KG,
   avgTempC?: number,
   wearPct = 8,
-  skipBaselineCompare = false
+  skipBaselineCompare = false,
+  livery: LiveryId = 'redbull'
 ): LapPrediction {
   const n = TRACK_SAMPLES.length;
   const ds = TRACK_LENGTH_M / n;
   const mass = DRY_CAR_MASS_KG + fuelKg;
-  const aero = computeAeroForces(setup, 200);
+  const team = TEAM_SPECS[livery];
+  const aero = computeAeroForces(setup, 200, livery);
   const spec = COMPOUND_SPECS[setup.compound];
   const nominalTemp =
     avgTempC ??
@@ -194,7 +264,7 @@ export function predictSetupLapTime(
       (setup.tirePressure - 22) * 2.2 -
       setup.trackWetness * 0.22;
 
-  const { muEff } = computeTireGrip(setup, nominalTemp, wearPct);
+  const { muEff } = computeTireGrip(setup, nominalTemp, wearPct, undefined, livery);
 
   // Suspension balance & stability factor
   const aeroDiff = Math.abs(aero.aeroBalancePct - 45.5);
@@ -203,9 +273,9 @@ export function predictSetupLapTime(
 
   // Rule 6: Excessive front brake bias causes front lockup under heavy braking
   const lockupRisk = setup.brakeBalance > 59.5;
-  const brakeEfficiency = lockupRisk
+  const brakeEfficiency = (lockupRisk
     ? Math.max(0.76, 1 - (setup.brakeBalance - 59.5) * 0.042)
-    : 1 - Math.max(0, 54 - setup.brakeBalance) * 0.012;
+    : 1 - Math.max(0, 54 - setup.brakeBalance) * 0.012) * team.brakeMult;
 
   // 1) Steady-state cornering limit at each track node (includes downforce = 0.5*rho*ClA*v^2)
   const vMaxCorner = new Float64Array(n);
@@ -213,13 +283,13 @@ export function predictSetupLapTime(
     const k = Math.max(TRACK_SAMPLES[i].absCurvature, 0.00018);
     // m*v^2*k = muEff * (m*g + 0.5*rho*ClA*v^2) -> v^2*(m*k - 0.5*rho*muEff*ClA) = muEff*m*g
     const denom = mass * k - 0.5 * AIR_DENSITY * muEff * balanceFactor * aero.clA;
-    const vSq = denom > 0.2 ? (muEff * balanceFactor * mass * GRAVITY) / denom : 105 * 105;
-    vMaxCorner[i] = Math.min(105, Math.max(19, Math.sqrt(Math.max(320, vSq))));
+    const vSq = denom > 0.2 ? (muEff * balanceFactor * mass * GRAVITY) / denom : 108 * 108;
+    vMaxCorner[i] = Math.min(108, Math.max(19, Math.sqrt(Math.max(320, vSq))));
   }
 
-  // 2) Forward acceleration pass (640 kW hybrid power limited by traction and drag)
+  // 2) Forward acceleration pass (hybrid power limited by traction and drag)
   const vForward = new Float64Array(vMaxCorner);
-  const enginePowerW = 640000;
+  const enginePowerW = team.powerKw * 1000;
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < n; i++) {
       const next = (i + 1) % n;
@@ -271,7 +341,7 @@ export function predictSetupLapTime(
   const lapTimeS = s1 + s2 + s3;
   let baselineDeltaS = 0;
   if (!skipBaselineCompare) {
-    const base = predictSetupLapTime(BASELINE_SETUP, BASELINE_FUEL_KG, undefined, 8, true);
+    const base = predictSetupLapTime(BASELINE_SETUP, BASELINE_FUEL_KG, undefined, 8, true, livery);
     baselineDeltaS = lapTimeS - base.lapTimeS;
   }
 
@@ -336,6 +406,11 @@ export function createInitialPhysicsState(setup: CarSetup, fuelKg = BASELINE_FUE
     lastLapS: null,
     bestLapS: null,
     simTimeS: 0,
+    inPitLane: false,
+    pitPhase: 'track',
+    pitBoxTimerS: 0,
+    pitStopCount: 0,
+    pitRequested: false,
   };
 }
 
@@ -358,17 +433,20 @@ function mapSpeedToGearRpm(speedKmh: number): { gear: number; rpm: number } {
 export function stepRealTimeCar(
   st: LivePhysicsState,
   dt: number,
-  setup: CarSetup
+  setup: CarSetup,
+  livery: LiveryId = 'redbull'
 ): void {
   const clampedDt = Math.min(dt, 0.06);
   if (clampedDt <= 0) return;
 
   const spec = COMPOUND_SPECS[setup.compound];
+  const team = TEAM_SPECS[livery];
   const avgTemp = (st.tireTemps.fl + st.tireTemps.fr + st.tireTemps.rl + st.tireTemps.rr) * 0.25;
-  const { muEff } = computeTireGrip(setup, avgTemp, st.tireWearPct);
-  const aero = computeAeroForces(setup, st.speedKmh);
+  const { muEff } = computeTireGrip(setup, avgTemp, st.tireWearPct, undefined, livery);
+  const aero = computeAeroForces(setup, st.speedKmh, livery);
   const currentSample = sampleTrackAt(st.u);
   const drsActive =
+    !st.inPitLane &&
     currentSample.absCurvature < 0.00085 &&
     st.speedKmh > 250 &&
     setup.trackWetness < 15 &&
@@ -382,12 +460,80 @@ export function stepRealTimeCar(
   const balanceFactor = Math.max(0.91, 1 - aeroDiff * 0.004) * suspPenalty;
 
   const lockupRisk = setup.brakeBalance > 59.5;
-  const brakeEfficiency = lockupRisk
+  const brakeEfficiency = (lockupRisk
     ? Math.max(0.76, 1 - (setup.brakeBalance - 59.5) * 0.042)
-    : 1 - Math.max(0, 54 - setup.brakeBalance) * 0.012;
+    : 1 - Math.max(0, 54 - setup.brakeBalance) * 0.012) * team.brakeMult;
+
+  // Automatic or manual pit stop trigger on main straight entry (u in 0.915..0.94)
+  if (!st.inPitLane && (st.pitRequested || st.tireWearPct > 68) && st.u >= 0.915 && st.u <= 0.945) {
+    st.inPitLane = true;
+    st.pitPhase = 'entry';
+    st.pitBoxTimerS = 0;
+    st.pitRequested = false;
+  }
+
+  // Handle Pit Lane Limiters & Constructor Pit Box Stop
+  if (st.inPitLane) {
+    const pitTargetMs = 22.2; // 80 km/h FIA pit limiter
+    const inBoxZone = st.u >= 0.015 && st.u <= 0.032;
+    if (st.pitPhase === 'entry' && inBoxZone) {
+      st.pitPhase = 'box';
+      st.pitBoxTimerS = 2.4;
+    }
+    if (st.pitPhase === 'box') {
+      st.speedMs = 0;
+      st.speedKmh = 0;
+      st.throttlePct = 0;
+      st.brakePct = 100;
+      st.gear = 1;
+      st.rpm = 4200;
+      st.lonG = 0;
+      st.latG = 0;
+      st.drsActive = false;
+      st.pitBoxTimerS = Math.max(0, (st.pitBoxTimerS ?? 0) - clampedDt);
+      if ((st.pitBoxTimerS ?? 0) <= 0.01) {
+        st.tireWearPct = 0;
+        st.fuelKg = Math.min(85, st.fuelKg + 18);
+        st.pitStopCount = (st.pitStopCount ?? 0) + 1;
+        st.pitPhase = 'exit';
+      }
+      st.lapElapsedS += clampedDt;
+      st.sectorElapsedS += clampedDt;
+      st.simTimeS += clampedDt;
+      return;
+    }
+    if (st.pitPhase === 'exit' && st.u > 0.088 && st.u < 0.25) {
+      st.inPitLane = false;
+      st.pitPhase = 'track';
+    }
+    const diff = pitTargetMs - st.speedMs;
+    st.speedMs = Math.max(8, Math.min(pitTargetMs + 2, st.speedMs + Math.sign(diff) * Math.min(Math.abs(diff), 26 * clampedDt)));
+    st.speedKmh = st.speedMs * 3.6;
+    const { gear, rpm } = mapSpeedToGearRpm(st.speedKmh);
+    st.gear = gear;
+    st.rpm = rpm;
+    st.throttlePct = diff > 0.2 ? 32 : 0;
+    st.brakePct = diff < -0.5 ? 55 : 0;
+    st.lonG = diff * 0.1;
+    st.latG = 0;
+    st.drsActive = false;
+    const lapProg = (st.speedMs * clampedDt) / TRACK_LENGTH_M;
+    const prevU = st.u;
+    st.u = (st.u + lapProg) % 1;
+    st.lapElapsedS += clampedDt;
+    st.sectorElapsedS += clampedDt;
+    st.simTimeS += clampedDt;
+    if (prevU > 0.85 && st.u < 0.15) {
+      st.lastLapS = st.lapElapsedS;
+      if (st.bestLapS === null || st.lapElapsedS < st.bestLapS) st.bestLapS = st.lapElapsedS;
+      st.lapElapsedS = 0;
+      st.lapNumber += 1;
+    }
+    return;
+  }
 
   // Look ahead along the next 220m of track to compute safe corner-entry target speed
-  let targetLimitMs = 105;
+  let targetLimitMs = 108;
   let maxLookCurv = currentSample.absCurvature;
   const lookHorizonM = 210;
   const steps = 16;
@@ -399,8 +545,8 @@ export function stepRealTimeCar(
     if (k > maxLookCurv) maxLookCurv = k;
 
     const denom = mass * k - 0.5 * AIR_DENSITY * muEff * balanceFactor * aero.clA;
-    const vSq = denom > 0.2 ? (muEff * balanceFactor * mass * GRAVITY) / denom : 105 * 105;
-    const vCorner = Math.min(105, Math.max(19, Math.sqrt(Math.max(320, vSq))));
+    const vSq = denom > 0.2 ? (muEff * balanceFactor * mass * GRAVITY) / denom : 108 * 108;
+    const vCorner = Math.min(108, Math.max(19, Math.sqrt(Math.max(320, vSq))));
 
     // Braking distance margin to decelerate down to vCorner
     const dfAvg = 0.5 * AIR_DENSITY * aero.clA * ((st.speedMs + vCorner) * 0.5) ** 2;
@@ -431,13 +577,13 @@ export function stepRealTimeCar(
     const targetThrottle = Math.round(100 - latLoadFrac * 36);
     throttlePct = Math.round(st.throttlePct + (targetThrottle - st.throttlePct) * Math.min(1, clampedDt * 8));
     brakePct = 0;
-    const enginePowerW = 640000 * (throttlePct / 100);
+    const enginePowerW = team.powerKw * 1000 * (throttlePct / 100);
     const maxTractionF = muEff * (mass * GRAVITY + aero.downforceN) * 0.94;
     const wheelF = Math.min(enginePowerW / Math.max(st.speedMs, 14), maxTractionF);
     ax = (wheelF - effDragN) / mass;
   }
 
-  st.speedMs = Math.max(18, Math.min(105, st.speedMs + ax * clampedDt));
+  st.speedMs = Math.max(18, Math.min(108, st.speedMs + ax * clampedDt));
   st.speedKmh = st.speedMs * 3.6;
   const { gear, rpm } = mapSpeedToGearRpm(st.speedKmh);
   st.gear = gear;
@@ -476,7 +622,7 @@ export function stepRealTimeCar(
   st.tireTemps.rr += (targetBase + rightLoad * 0.8 + (throttlePct / 100) * 4.5 - st.tireTemps.rr) * heatAlpha;
 
   const lapProgressDt = (st.speedMs * clampedDt) / TRACK_LENGTH_M;
-  st.tireWearPct = Math.min(100, st.tireWearPct + lapProgressDt * spec.wearPerLap * (st.frontLockup ? 1.8 : 1));
+  st.tireWearPct = Math.min(100, st.tireWearPct + lapProgressDt * spec.wearPerLap * team.wearMult * (st.frontLockup ? 1.8 : 1));
   st.fuelKg = Math.max(2, st.fuelKg - lapProgressDt * 1.65);
 
   const prevU = st.u;
@@ -525,9 +671,11 @@ export function simulateStrategyPlan(
   plan: StrategyPlan,
   totalLaps: number,
   scenario: WeatherScenario,
-  baseSetup: CarSetup
+  baseSetup: CarSetup,
+  livery: LiveryId = 'redbull'
 ): StrategyResult {
   const laps: StrategyLapPoint[] = [];
+  const team = TEAM_SPECS[livery];
   let cumTimeS = 0;
   let currentCompound: TireCompound = plan.startCompound;
   let wearPct = 2;
@@ -562,7 +710,7 @@ export function simulateStrategyPlan(
       trackWetness: wetness,
     };
 
-    const pred = predictSetupLapTime(setupForLap, fuelKg, tempBase, wearPct, true);
+    const pred = predictSetupLapTime(setupForLap, fuelKg, tempBase, wearPct, true, livery);
     const lapTimeS = pred.lapTimeS + (pitted ? pitLossS : 0);
     cumTimeS += lapTimeS;
 
@@ -576,7 +724,7 @@ export function simulateStrategyPlan(
     });
 
     const dryOverheatWear = wetness < 10 && (currentCompound === 'Wet' || currentCompound === 'Intermediate') ? 2.4 : 1.0;
-    wearPct = Math.min(99, wearPct + spec.wearPerLap * dryOverheatWear);
+    wearPct = Math.min(99, wearPct + spec.wearPerLap * team.wearMult * dryOverheatWear);
   }
 
   return {
@@ -593,7 +741,8 @@ export function simulateStrategyPlan(
 export function optimizeStrategies(
   totalLaps: number,
   scenario: WeatherScenario,
-  baseSetup: CarSetup
+  baseSetup: CarSetup,
+  livery: LiveryId = 'redbull'
 ): { bestPlan: StrategyPlan; bestResult: StrategyResult; explanation: string } {
   const candidates: StrategyPlan[] = [];
   const p1Low = Math.max(5, Math.round(totalLaps * 0.28));
@@ -688,10 +837,10 @@ export function optimizeStrategies(
   }
 
   let bestPlan = candidates[0];
-  let bestResult = simulateStrategyPlan(bestPlan, totalLaps, scenario, baseSetup);
+  let bestResult = simulateStrategyPlan(bestPlan, totalLaps, scenario, baseSetup, livery);
 
   for (let i = 1; i < candidates.length; i++) {
-    const res = simulateStrategyPlan(candidates[i], totalLaps, scenario, baseSetup);
+    const res = simulateStrategyPlan(candidates[i], totalLaps, scenario, baseSetup, livery);
     if (res.totalTimeS < bestResult.totalTimeS) {
       bestResult = res;
       bestPlan = candidates[i];

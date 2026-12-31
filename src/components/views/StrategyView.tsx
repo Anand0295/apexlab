@@ -18,6 +18,7 @@ import {
 } from '../../sim/physicsModel';
 import type {
   CarSetup,
+  LiveryId,
   StrategyPlan,
   TireCompound,
   WeatherScenario,
@@ -25,6 +26,7 @@ import type {
 
 interface StrategyViewProps {
   setup: CarSetup;
+  livery: LiveryId;
 }
 
 const COMPOUNDS: TireCompound[] = ['Soft', 'Medium', 'Hard', 'Intermediate', 'Wet'];
@@ -62,7 +64,7 @@ const INITIAL_PLANS: StrategyPlan[] = [
   },
 ];
 
-export const StrategyView: React.FC<StrategyViewProps> = ({ setup }) => {
+export const StrategyView: React.FC<StrategyViewProps> = ({ setup, livery }) => {
   const [raceDistance, setRaceDistance] = useState(48);
   const [weather, setWeather] = useState<WeatherScenario>('dry');
   const [plans, setPlans] = useState<StrategyPlan[]>(INITIAL_PLANS);
@@ -74,14 +76,14 @@ export const StrategyView: React.FC<StrategyViewProps> = ({ setup }) => {
   };
 
   const results = useMemo(() => {
-    const raw = plans.map((p) => simulateStrategyPlan(p, raceDistance, weather, setup));
+    const raw = plans.map((p) => simulateStrategyPlan(p, raceDistance, weather, setup, livery));
     const minTotal = Math.min(...raw.map((r) => r.totalTimeS));
     return raw.map((r) => ({
       ...r,
       isFastest: Math.abs(r.totalTimeS - minTotal) < 0.05,
       gapToFastestS: r.totalTimeS - minTotal,
     }));
-  }, [plans, raceDistance, weather, setup]);
+  }, [plans, raceDistance, weather, setup, livery]);
 
   const gapChartData = useMemo(() => {
     const rows = [];
@@ -101,7 +103,7 @@ export const StrategyView: React.FC<StrategyViewProps> = ({ setup }) => {
   }, [results, raceDistance]);
 
   const handleOptimize = () => {
-    const { bestPlan, explanation } = optimizeStrategies(raceDistance, weather, setup);
+    const { bestPlan, explanation } = optimizeStrategies(raceDistance, weather, setup, livery);
     setPlans((prev) =>
       prev.map((p, i) =>
         i === 0 ? { ...bestPlan, id: 'A', name: bestPlan.name } : p

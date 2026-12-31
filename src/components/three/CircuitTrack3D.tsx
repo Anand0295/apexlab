@@ -1,8 +1,8 @@
 import { Sky, useGLTF } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import React, { Suspense, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { stepRealTimeCar } from '../../sim/physicsModel';
+import { stepRealTimeCar, TEAM_SPECS } from '../../sim/physicsModel';
 import {
   interpolateTrackPose,
   sampleTrackAt,
@@ -42,6 +42,7 @@ const WORLD_URLS = {
   floodlight: './models/world/kit_floodlight_tower.glb',
   tireBarrier: './models/world/kit_tire_barrier.glb',
   flagCheckers: './models/world/kenney_flagCheckers.glb',
+  pitCrew: './models/world/pit_crew.glb',
   alpine: './models/world/scenery_alpine_peak.glb',
   pine: './models/world/scenery_pine_tree.glb',
   chopper: './models/world/bell_429_helicopter.glb',
@@ -349,58 +350,350 @@ const BroadcastHelicopter: React.FC = () => {
 
 const ALL_LIVERIES: LiveryId[] = ['redbull', 'mercedes', 'mclaren', 'williams'];
 
+// Pit lane aligned beside kit_f1_paddock.glb on outside of main straight (-normal = +Z)
+const PIT_BOX_U: Record<LiveryId, number> = {
+  redbull: 0.004,
+  mercedes: 0.015,
+  mclaren: 0.026,
+  williams: 0.037,
+};
+
+function computePitLaneLateralOffset(uRaw: number, pitPhase: string): number {
+  if (pitPhase === 'track') return 0;
+  const u = ((uRaw % 1) + 1) % 1;
+  // Unwrap around start/finish (u >= 0.85 mapped negative so entry -> box -> exit is continuous)
+  const uCont = u > 0.5 ? u - 1 : u; // -0.08 .. +0.10
+  if (uCont < -0.075) return 0;
+  if (uCont < -0.032) {
+    const t = (uCont - -0.075) / 0.043;
+    return -13.2 * (t * t * (3 - 2 * t));
+  }
+  if (uCont <= 0.052) return -13.2;
+  if (uCont <= 0.092) {
+    const t = 1 - (uCont - 0.052) / 0.04;
+    return -13.2 * (t * t * (3 - 2 * t));
+  }
+  return 0;
+}
+
+interface RivalBrainState {
+  livery: LiveryId;
+  u: number;
+  speedMs: number;
+  compound: CarSetup['compound'];
+  nextCompound: CarSetup['compound'];
+  tireWearPct: number;
+  lap: number;
+  pitLap: number;
+  pitPhase: 'track' | 'entry' | 'box' | 'exit';
+  pitTimerS: number;
+  paceMult: number;
+  aggression: number;
+  latOffset: number;
+  drsCooldown: number;
+}
+
+const PitCrewAnimatedBoxes: React.FC<{
+  boxActiveRef: React.MutableRefObject<Record<LiveryId, boolean>>;
+}> = ({ boxActiveRef }) => {
+  const crewGltf = useGLTF(WORLD_URLS.pitCrew);
+  const groupRefs = useRef<Record<string, THREE.Group | null>>({});
+
+  const mechanics = useMemo(() => {
+    const list: {
+      key: string;
+      livery: LiveryId;
+      pos: [number, number, number];
+      yaw: number;
+      phase: number;
+      role: 'wheel' | 'jack';
+      sideSign: number;
+    }[] = [];
+
+    ALL_LIVERIES.forEach((teamId) => {
+      const boxSample = sampleTrackAt(PIT_BOX_U[teamId]);
+      const baseX = boxSample.pos.x - boxSample.normal.x * 13.2;
+      const baseZ = boxSample.pos.z - boxSample.normal.z * 13.2;
+      const fwdX = boxSample.tangent.x;
+      const fwdZ = boxSample.tangent.z;
+      const outX = -boxSample.normal.x;
+      const outZ = -boxSample.normal.z;
+      const carYaw = Math.atan2(fwdX, fwdZ);
+
+      // 4 mechanics positioned symmetrically around the car's pit box
+      const slots: { df: number; dout: number; yawOff: number; role: 'wheel' | 'jack'; sideSign: number }[] = [
+        { df: 1.5, dout: 1.9, yawOff: Math.PI, role: 'wheel', sideSign: 1 },
+        { df: 1.5, dout: -1.9, yawOff: 0, role: 'wheel', sideSign: -1 },
+        { df: -1.4, dout: 1.9, yawOff: Math.PI, role: 'wheel', sideSign: 1 },
+        { df: -1.4, dout: -1.9, yawOff: 0, role: 'wheel', sideSign: -1 },
+        { df: 3.1, dout: 0.0, yawOff: Math.PI, role: 'jack', sideSign: 0 },
+      ];
+
+      slots.forEach((sl, sIdx) => {
+        list.push({
+          key: `${teamId}-${sIdx}`,
+          livery: teamId,
+          pos: [baseX + fwdX * sl.df + outX * sl.dout, 0.48, baseZ + fwdZ * sl.df + outZ * sl.dout],
+          yaw: carYaw + sl.yawOff,
+          phase: sIdx * 1.3,
+          role: sl.role,
+          sideSign: sl.sideSign,
+        });
+      });
+    });
+    return list;
+  }, []);
+
+  const clonedModels = useMemo(() => {
+    const out: Record<string, THREE.Object3D> = {};
+    mechanics.forEach((m) => {
+      const c = crewGltf.scene.clone(true);
+      const teamCol = TEAM_SPECS[m.livery].accent;
+      c.scale.setScalar(0.95);
+      c.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (mesh.isMesh && mesh.material) {
+          mesh.castShadow = true;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const tinted = mats.map((orig) => {
+            const mat = (orig as THREE.MeshStandardMaterial).clone();
+            if (mat.color && mat.color.b > mat.color.r * 1.25) {
+              mat.color.set(teamCol).multiplyScalar(0.75);
+            }
+            return mat;
+          });
+          mesh.material = Array.isArray(mesh.material) ? tinted : tinted[0];
+        }
+      });
+      out[m.key] = c;
+    });
+    return out;
+  }, [crewGltf.scene, mechanics]);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    mechanics.forEach((m) => {
+      const grp = groupRefs.current[m.key];
+      if (!grp) return;
+      const busy = boxActiveRef.current[m.livery];
+      if (busy) {
+        const work = Math.sin(t * 14 + m.phase);
+        grp.position.set(m.pos[0], m.pos[1] - (m.role === 'wheel' ? 0.18 : 0.05) + Math.abs(work) * 0.08, m.pos[2]);
+        grp.rotation.set(m.role === 'wheel' ? 0.25 : 0.15 * work, m.yaw, 0);
+      } else {
+        const idle = Math.sin(t * 1.8 + m.phase) * 0.03;
+        grp.position.set(m.pos[0], m.pos[1] + Math.max(0, idle), m.pos[2]);
+        grp.rotation.set(0, m.yaw, 0);
+      }
+    });
+  });
+
+  return (
+    <>
+      {mechanics.map((m) => (
+        <group
+          key={m.key}
+          ref={(el) => {
+            groupRefs.current[m.key] = el;
+          }}
+          position={m.pos}
+        >
+          <primitive object={clonedModels[m.key]} />
+        </group>
+      ))}
+    </>
+  );
+};
+
 const RivalRacePack: React.FC<{
   playerLivery: LiveryId;
   setup: CarSetup;
   paused: boolean;
   simSpeed: 1 | 2 | 4;
   physicsRef: React.MutableRefObject<LivePhysicsState>;
-}> = ({ playerLivery, setup, paused, simSpeed, physicsRef }) => {
+  boxActiveRef: React.MutableRefObject<Record<LiveryId, boolean>>;
+}> = ({ playerLivery, setup, paused, simSpeed, physicsRef, boxActiveRef }) => {
   const rivals = useMemo(
     () => ALL_LIVERIES.filter((l) => l !== playerLivery),
     [playerLivery]
   );
+
+  const brainsRef = useRef<RivalBrainState[]>([]);
+  const [rivalCompounds, setRivalCompounds] = useState<CarSetup['compound'][]>(['Soft', 'Medium', 'Hard']);
+  useEffect(() => {
+    const startComps: CarSetup['compound'][] = ['Soft', 'Medium', 'Hard'];
+    const nextComps: CarSetup['compound'][] = ['Hard', 'Soft', 'Medium'];
+    brainsRef.current = rivals.map((rv, idx) => ({
+      livery: rv,
+      u: (0.988 - idx * 0.011 + 1) % 1,
+      speedMs: 63 - idx * 1.4,
+      compound: startComps[idx % startComps.length],
+      nextCompound: nextComps[idx % nextComps.length],
+      tireWearPct: 6 + idx * 8,
+      lap: 1,
+      pitLap: idx + 1, // stagger pit stops across laps 1, 2, 3 so live pit stops always happen on track
+      pitPhase: 'track',
+      pitTimerS: 0,
+      paceMult: 0.985 + (idx === 0 ? 0.025 : idx === 1 ? 0.012 : 0.002),
+      aggression: 0.65 + idx * 0.14,
+      latOffset: idx === 0 ? 1.8 : idx === 1 ? -1.9 : 0.4,
+      drsCooldown: 0,
+    }));
+  }, [rivals]);
+
   const g0 = useRef<THREE.Group>(null);
   const g1 = useRef<THREE.Group>(null);
   const g2 = useRef<THREE.Group>(null);
   const pose0 = useRef<CarLivePose>({ speedMs: 68, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false });
   const pose1 = useRef<CarLivePose>({ speedMs: 66, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false });
   const pose2 = useRef<CarLivePose>({ speedMs: 64, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false });
-  const clockRef = useRef(0);
   const lookVec = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    if (!paused) clockRef.current += dt * simSpeed;
-    const t = clockRef.current;
-    const baseU = physicsRef.current.u;
+    const brains = brainsRef.current;
     const groups = [g0.current, g1.current, g2.current];
     const poses = [pose0.current, pose1.current, pose2.current];
+    const playerSt = physicsRef.current;
 
-    rivals.forEach((_, idx) => {
+    // Reset pit-box flags before scanning current frame
+    rivals.forEach((rv) => {
+      boxActiveRef.current[rv] = false;
+    });
+
+    const stepDt = paused ? 0 : dt * simSpeed;
+
+    brains.forEach((b, idx) => {
       const grp = groups[idx];
       const live = poses[idx];
       if (!grp || !live) return;
 
-      const battleWave = Math.sin(t * 0.42 + idx * 2.15) * 0.008;
-      const rivalU = baseU + (idx === 0 ? 0.008 : idx === 1 ? -0.011 : -0.022) + battleWave;
-      const weave = Math.sin(t * 0.95 + idx * 1.9) * 2.15 + (idx % 2 === 0 ? 1.25 : -1.25);
+      if (stepDt > 0) {
+        const subSteps = Math.max(1, Math.ceil(stepDt / 0.025));
+        const h = stepDt / subSteps;
 
-      const rp = interpolateTrackPose(rivalU, weave);
-      const rpNext = interpolateTrackPose(rivalU + 6 / TRACK_LENGTH_M, weave);
-      grp.position.copy(rp.pos);
+        for (let s = 0; s < subSteps; s++) {
+          const teamSpec = TEAM_SPECS[b.livery];
+          const cur = sampleTrackAt(b.u);
+          const curK = Math.max(cur.absCurvature, 0.00018);
+
+          // Trigger autonomous pit stop when pitLap reached at pit entry window
+          if (b.pitPhase === 'track' && b.lap >= b.pitLap && b.u >= 0.915 && b.u <= 0.945) {
+            b.pitPhase = 'entry';
+            b.pitTimerS = 0;
+          }
+
+          if (b.pitPhase !== 'track') {
+            const boxU = PIT_BOX_U[b.livery];
+            if (b.pitPhase === 'entry' && Math.abs(b.u - boxU) < 0.006) {
+              b.pitPhase = 'box';
+              b.pitTimerS = 2.3;
+              b.speedMs = 0;
+            } else if (b.pitPhase === 'box') {
+              b.speedMs = 0;
+              b.pitTimerS = Math.max(0, b.pitTimerS - h);
+              live.brakePct = 100;
+              live.drsActive = false;
+              if (b.pitTimerS <= 0.01) {
+                b.compound = b.nextCompound;
+                b.nextCompound = b.compound === 'Hard' ? 'Soft' : 'Medium';
+                b.tireWearPct = 2;
+                b.pitLap += 3;
+                b.pitPhase = 'exit';
+                setRivalCompounds((prev) => prev.map((c, ci) => (ci === idx ? b.compound : c)));
+              }
+            } else {
+              const targetPitMs = 22.2;
+              b.speedMs += (targetPitMs - b.speedMs) * Math.min(1, h * 4.5);
+              b.u = (b.u + (b.speedMs * h) / TRACK_LENGTH_M) % 1;
+              if (b.pitPhase === 'exit' && b.u > 0.092 && b.u < 0.3) {
+                b.pitPhase = 'track';
+              }
+              live.brakePct = b.speedMs > targetPitMs + 1 ? 45 : 0;
+              live.drsActive = false;
+            }
+          } else {
+            // Independent corner look-ahead + DRS/slipstream overtaking brain
+            let targetV = 104 * b.paceMult * (1 / Math.sqrt(teamSpec.dragMult));
+            for (let kStep = 1; kStep <= 10; kStep++) {
+              const ahead = sampleTrackAt(b.u + (kStep * 20) / TRACK_LENGTH_M);
+              const ak = Math.max(ahead.absCurvature, 0.00018);
+              const wearGrip = Math.max(0.84, 1 - b.tireWearPct * 0.0018);
+              const vCorner = Math.min(
+                104,
+                Math.max(20, Math.sqrt((1.66 * teamSpec.mechGripMult * wearGrip * 9.81 * (1 + teamSpec.floorClMult * 0.65)) / ak))
+              );
+              const allowed = Math.sqrt(vCorner * vCorner + 2 * (18.5 * teamSpec.brakeMult) * (kStep * 20 - 6));
+              if (allowed < targetV) targetV = allowed;
+            }
+
+            // Traffic awareness against player + sibling AI cars
+            let blockedAhead = false;
+            let bestPassOffset = Math.sin(b.u * Math.PI * 4 + idx * 1.9) * 1.4;
+            const others = [
+              { u: playerSt.u, speedMs: playerSt.speedMs, inPit: !!playerSt.inPitLane, off: 0 },
+              ...brains.filter((_, j) => j !== idx).map((o) => ({ u: o.u, speedMs: o.speedMs, inPit: o.pitPhase !== 'track', off: o.latOffset })),
+            ];
+            for (const o of others) {
+              if (o.inPit) continue;
+              const du = ((o.u - b.u) + 1) % 1;
+              if (du > 0.001 && du < 0.022) {
+                blockedAhead = true;
+                // Pull out to opposite side cleanly to execute overtake
+                bestPassOffset = o.off >= 0 ? -3.4 : 3.4;
+                if (du < 0.008 && b.speedMs > o.speedMs && b.aggression < 0.8) {
+                  targetV = Math.min(targetV, o.speedMs * 0.99);
+                }
+              }
+            }
+
+            const onStraight = curK < 0.00085 && b.u < 0.16;
+            const drsOn = onStraight && (blockedAhead || b.aggression > 0.72);
+            if (drsOn) targetV *= 1.045;
+
+            const accelRate = b.speedMs < targetV ? 11.5 * b.paceMult : -22.5 * teamSpec.brakeMult;
+            b.speedMs = Math.max(19, Math.min(106, b.speedMs + accelRate * h));
+            b.latOffset += (bestPassOffset - b.latOffset) * Math.min(1, h * (blockedAhead ? 3.2 : 1.4));
+
+            const prevU = b.u;
+            const duStep = (b.speedMs * h) / TRACK_LENGTH_M;
+            b.u = (b.u + duStep) % 1;
+            b.tireWearPct = Math.min(96, b.tireWearPct + duStep * 4.2 * teamSpec.wearMult);
+            if (prevU > 0.85 && b.u < 0.15) b.lap += 1;
+
+            live.brakePct = accelRate < -2 ? 75 : 0;
+            live.drsActive = drsOn;
+          }
+        }
+      }
+
+      if (b.pitPhase === 'box') {
+        boxActiveRef.current[b.livery] = true;
+      }
+
+      const pitOff = computePitLaneLateralOffset(b.u, b.pitPhase);
+      const totalLat = b.pitPhase !== 'track' ? pitOff : b.latOffset;
+      const rp = b.pitPhase !== 'track' ? sampleTrackAt(b.u) : interpolateTrackPose(b.u, totalLat);
+      const nextBase = b.pitPhase !== 'track'
+        ? sampleTrackAt(b.u + 6 / TRACK_LENGTH_M)
+        : interpolateTrackPose(b.u + 6 / TRACK_LENGTH_M, totalLat);
+
+      const posVec = b.pitPhase !== 'track'
+        ? rp.pos.clone().addScaledVector(rp.normal, totalLat)
+        : rp.pos;
+      const nextVec = b.pitPhase !== 'track'
+        ? nextBase.pos.clone().addScaledVector(nextBase.normal, computePitLaneLateralOffset(b.u + 6 / TRACK_LENGTH_M, b.pitPhase))
+        : nextBase.pos;
+
+      grp.position.copy(posVec);
       grp.position.y += 0.02;
-      lookVec.copy(rpNext.pos);
-      grp.lookAt(lookVec.x, rp.pos.y + 0.02, lookVec.z);
+      lookVec.copy(nextVec);
+      grp.lookAt(lookVec.x, posVec.y + 0.02, lookVec.z);
 
-      const absC = Math.abs(rp.curvature);
-      const inCorner = absC > 0.004;
-      live.speedMs = inCorner ? Math.max(24, 72 - absC * 2800) : 86;
-      live.brakePct = inCorner && Math.abs(rpNext.curvature) > absC ? 65 : 0;
-      live.pitchRad = live.brakePct > 0 ? 0.024 : -0.008;
-      live.rollRad = Math.max(-0.045, Math.min(0.045, rp.curvature * 1.9));
-      live.steerRad = Math.max(-0.26, Math.min(0.26, rp.curvature * 11));
-      live.drsActive = !inCorner && live.speedMs > 76;
+      live.speedMs = b.speedMs;
+      live.pitchRad = live.brakePct > 0 ? 0.026 : -0.008;
+      live.rollRad = b.pitPhase !== 'track' ? 0 : Math.max(-0.045, Math.min(0.045, rp.curvature * 1.9));
+      live.steerRad = b.pitPhase !== 'track' ? 0 : Math.max(-0.26, Math.min(0.26, rp.curvature * 11));
     });
   });
 
@@ -411,7 +704,11 @@ const RivalRacePack: React.FC<{
     <>
       {rivals.map((rvLivery, idx) => (
         <group key={rvLivery} ref={groupRefs[idx]}>
-          <RaceCar3D setup={setup} livery={rvLivery} livePoseRef={poseRefs[idx]} />
+          <RaceCar3D
+            setup={{ ...setup, compound: rivalCompounds[idx] ?? setup.compound }}
+            livery={rvLivery}
+            livePoseRef={poseRefs[idx]}
+          />
         </group>
       ))}
     </>
@@ -428,6 +725,12 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
 }) => {
   const { camera } = useThree();
   const carRootRef = useRef<THREE.Group>(null);
+  const boxActiveRef = useRef<Record<LiveryId, boolean>>({
+    redbull: false,
+    mercedes: false,
+    mclaren: false,
+    williams: false,
+  });
 
   const carPoseRef = useRef<CarLivePose>({
     speedMs: 65,
@@ -448,9 +751,11 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
 
     if (!paused) {
       for (let i = 0; i < simSpeed; i++) {
-        stepRealTimeCar(st, dt, setup);
+        stepRealTimeCar(st, dt, setup, livery);
       }
     }
+
+    boxActiveRef.current[livery] = st.pitPhase === 'box';
 
     carPoseRef.current.speedMs = st.speedMs;
     carPoseRef.current.brakePct = st.brakePct;
@@ -460,44 +765,69 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     carPoseRef.current.drsActive = st.drsActive;
     carPoseRef.current.frontLockup = st.frontLockup;
 
-    // Carve smooth Out-In-Out racing line trajectory rather than staying locked on center line
-    const pose = interpolateTrackPose(st.u, 0);
-    const nextLinePose = interpolateTrackPose(st.u + 6 / TRACK_LENGTH_M, 0);
-    const aheadPose = interpolateTrackPose(st.u + 15 / TRACK_LENGTH_M, 0);
-    const lineFwd = new THREE.Vector3().subVectors(nextLinePose.pos, pose.pos).normalize();
+    const pPhase = st.pitPhase ?? 'track';
+    const pitOff = computePitLaneLateralOffset(st.u, pPhase);
+    let carPosVec: THREE.Vector3;
+    let nextPosVec: THREE.Vector3;
+    let aheadPosVec: THREE.Vector3;
+    let tangentVec: THREE.Vector3;
+
+    if (pPhase !== 'track') {
+      const sNow = sampleTrackAt(st.u);
+      const sNxt = sampleTrackAt(st.u + 6 / TRACK_LENGTH_M);
+      const sAhd = sampleTrackAt(st.u + 15 / TRACK_LENGTH_M);
+      carPosVec = sNow.pos.clone().addScaledVector(sNow.normal, pitOff);
+      nextPosVec = sNxt.pos.clone().addScaledVector(sNxt.normal, computePitLaneLateralOffset(st.u + 6 / TRACK_LENGTH_M, pPhase));
+      aheadPosVec = sAhd.pos.clone().addScaledVector(sAhd.normal, computePitLaneLateralOffset(st.u + 15 / TRACK_LENGTH_M, pPhase));
+      tangentVec = sNow.tangent;
+    } else {
+      const pose = interpolateTrackPose(st.u, 0);
+      const nextLinePose = interpolateTrackPose(st.u + 6 / TRACK_LENGTH_M, 0);
+      const aheadPose = interpolateTrackPose(st.u + 15 / TRACK_LENGTH_M, 0);
+      carPosVec = pose.pos;
+      nextPosVec = nextLinePose.pos;
+      aheadPosVec = aheadPose.pos;
+      tangentVec = pose.tangent;
+    }
+
+    const lineFwd = new THREE.Vector3().subVectors(nextPosVec, carPosVec);
+    if (lineFwd.lengthSq() > 0.0001) lineFwd.normalize();
+    else lineFwd.copy(tangentVec);
 
     if (carRootRef.current) {
-      carRootRef.current.position.copy(pose.pos);
+      carRootRef.current.position.copy(carPosVec);
       carRootRef.current.position.y += 0.02;
-      lookTargetVec.copy(nextLinePose.pos);
-      carRootRef.current.lookAt(lookTargetVec.x, pose.pos.y + 0.02, lookTargetVec.z);
+      if (pPhase !== 'box') {
+        lookTargetVec.copy(nextPosVec);
+        carRootRef.current.lookAt(lookTargetVec.x, carPosVec.y + 0.02, lookTargetVec.z);
+      }
     }
 
     if (cameraMode === 'chase') {
       desiredCamPos
-        .copy(pose.pos)
+        .copy(carPosVec)
         .addScaledVector(lineFwd, -7.2)
         .add(new THREE.Vector3(0, 2.35, 0));
       camera.position.lerp(desiredCamPos, 0.28);
-      lookTargetVec.copy(aheadPose.pos).add(new THREE.Vector3(0, 0.78, 0));
+      lookTargetVec.copy(aheadPosVec).add(new THREE.Vector3(0, 0.78, 0));
       camera.lookAt(lookTargetVec);
     } else if (cameraMode === 'onboard') {
       desiredCamPos
-        .copy(pose.pos)
-        .addScaledVector(pose.tangent, -0.3)
+        .copy(carPosVec)
+        .addScaledVector(tangentVec, -0.3)
         .add(new THREE.Vector3(0, 1.32, 0));
       camera.position.copy(desiredCamPos);
-      lookTargetVec.copy(pose.pos).addScaledVector(pose.tangent, 25).add(new THREE.Vector3(0, 0.72, 0));
+      lookTargetVec.copy(carPosVec).addScaledVector(tangentVec, 25).add(new THREE.Vector3(0, 0.72, 0));
       camera.lookAt(lookTargetVec);
     } else if (cameraMode === 'heli') {
-      desiredCamPos.set(pose.pos.x + 26, pose.pos.y + 48, pose.pos.z + 26);
+      desiredCamPos.set(carPosVec.x + 26, carPosVec.y + 48, carPosVec.z + 26);
       camera.position.lerp(desiredCamPos, 0.08);
-      camera.lookAt(pose.pos);
+      camera.lookAt(carPosVec);
     } else {
       const nearEnd = st.u > 0.45 && st.u < 0.85;
       desiredCamPos.set(nearEnd ? -85 : 155, 11.5, nearEnd ? 50 : 120);
       camera.position.lerp(desiredCamPos, 0.08);
-      lookTargetVec.copy(pose.pos).add(new THREE.Vector3(0, 0.8, 0));
+      lookTargetVec.copy(carPosVec).add(new THREE.Vector3(0, 0.8, 0));
       camera.lookAt(lookTargetVec);
     }
   });
@@ -526,6 +856,10 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
       </Suspense>
 
       <Suspense fallback={null}>
+        <PitCrewAnimatedBoxes boxActiveRef={boxActiveRef} />
+      </Suspense>
+
+      <Suspense fallback={null}>
         <BroadcastHelicopter />
       </Suspense>
 
@@ -533,7 +867,15 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
         <group ref={carRootRef}>
           <RaceCar3D setup={setup} livery={livery} livePoseRef={carPoseRef} />
         </group>
-        <RivalRacePack playerLivery={livery} setup={setup} paused={paused} simSpeed={simSpeed} physicsRef={physicsRef} />
+        <RivalRacePack
+          key={livery}
+          playerLivery={livery}
+          setup={setup}
+          paused={paused}
+          simSpeed={simSpeed}
+          physicsRef={physicsRef}
+          boxActiveRef={boxActiveRef}
+        />
       </Suspense>
     </>
   );

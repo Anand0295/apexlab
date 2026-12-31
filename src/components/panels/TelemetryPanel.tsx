@@ -90,6 +90,16 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({ telemetry, setup
       {telemetry.frontLockup && (
         <div className="lockup-warn">FRONT LOCKUP ACTIVE · REDUCE FRONT BIAS</div>
       )}
+      {telemetry.inPitLane && (
+        <div
+          className="lockup-warn"
+          style={{ background: 'rgba(245, 158, 11, 0.16)', borderColor: '#f59e0b', color: '#fbbf24' }}
+        >
+          {telemetry.pitPhase === 'box'
+            ? `PIT BOX STOP · ${(telemetry.pitBoxTimerS ?? 0).toFixed(1)}s TO RELEASE`
+            : 'PIT LANE · 80 KM/H SPEED LIMITER ACTIVE'}
+        </div>
+      )}
 
       <div className="mini-kpi-grid">
         <div className="mini-kpi">

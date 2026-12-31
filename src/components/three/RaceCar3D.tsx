@@ -2,7 +2,6 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { COMPOUND_SPECS } from '../../sim/physicsModel';
 import type { CarPartId, CarSetup, LiveryId } from '../../sim/types';
 
 export interface CarLivePose {
@@ -144,7 +143,6 @@ const LoadedChassisMesh: React.FC<RaceCar3DProps> = ({
     drsBaseRotRef.current = drsBaseRot;
   }, [spinNodes, drsNode, drsBaseRot]);
 
-  const compoundColor = COMPOUND_SPECS[setup.compound].color;
   const wheelCoords: [number, number, number][] = [
     [0.88, 0.37, 1.66],
     [-0.88, 0.37, 1.66],
@@ -207,6 +205,7 @@ const LoadedChassisMesh: React.FC<RaceCar3DProps> = ({
   return (
     <group ref={rootGroupRef}>
       <primitive object={normalizedScene} />
+      <RealTyreSkin scene={normalizedScene} compound={setup.compound} livery={livery} />
 
       <mesh position={[0, 0.34, -2.56]}>
         <boxGeometry args={[0.08, 0.14, 0.04]} />
@@ -235,14 +234,6 @@ const LoadedChassisMesh: React.FC<RaceCar3DProps> = ({
                 opacity={0.75}
               />
             </mesh>
-            <mesh position={[sign * 0.185, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-              <torusGeometry args={[0.25, 0.016, 8, 28]} />
-              <meshStandardMaterial
-                color={compoundColor}
-                emissive={compoundColor}
-                emissiveIntensity={0.55}
-              />
-            </mesh>
           </group>
         );
       })}
@@ -269,6 +260,97 @@ const LoadedChassisMesh: React.FC<RaceCar3DProps> = ({
         })}
     </group>
   );
+};
+
+function getTyreRubberTone(compound: CarSetup['compound']): {
+  sidewallHex: string;
+  rubberHex: string;
+  roughness: number;
+  isWet: boolean;
+} {
+  switch (compound) {
+    case 'Soft':
+      return { sidewallHex: '#dc2626', rubberHex: '#18181b', roughness: 0.72, isWet: false };
+    case 'Medium':
+      return { sidewallHex: '#eab308', rubberHex: '#18181b', roughness: 0.76, isWet: false };
+    case 'Hard':
+      return { sidewallHex: '#f1f5f9', rubberHex: '#1c1917', roughness: 0.80, isWet: false };
+    case 'Intermediate':
+      return { sidewallHex: '#16a34a', rubberHex: '#171b22', roughness: 0.58, isWet: true };
+    case 'Wet':
+      return { sidewallHex: '#0284c7', rubberHex: '#141923', roughness: 0.50, isWet: true };
+  }
+}
+
+const RealTyreSkin: React.FC<{
+  scene: THREE.Object3D;
+  compound: CarSetup['compound'];
+  livery: LiveryId;
+}> = ({ scene, compound, livery }) => {
+  const rainBumpTex = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = '#181818';
+      ctx.lineWidth = 5;
+      for (let y = -128; y < 256; y += 20) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(64, y + 28);
+        ctx.lineTo(128, y);
+        ctx.stroke();
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(4, 4);
+    return tex;
+  }, []);
+
+  useEffect(() => {
+    const tone = getTyreRubberTone(compound);
+    scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((orig) => {
+        const mName = (orig.name || '').toLowerCase();
+        const oName = (mesh.name || '').toLowerCase();
+        const isSidewall =
+          mName.includes('sidewall') ||
+          mName === 'ext_tyre' ||
+          mName === 'tyres';
+        const isSlickRubber =
+          mName.includes('slickrubber') ||
+          isSidewall ||
+          (oName.includes('tyre') && !mName.includes('rim') && !mName.includes('wheel_hub'));
+
+        if (!isSidewall && !isSlickRubber) return orig;
+        const m = (orig as THREE.MeshStandardMaterial).clone();
+        if (mName.includes('sidewall') || mName === 'tyres' || mName === 'ext_tyre') {
+          m.color.set(tone.sidewallHex).lerp(new THREE.Color(tone.rubberHex), 0.35);
+          m.emissive.set('#000000');
+          m.emissiveIntensity = 0;
+        } else {
+          m.color.set(tone.rubberHex);
+        }
+        m.roughness = tone.roughness;
+        m.metalness = 0.05;
+        m.bumpMap = tone.isWet ? rainBumpTex : null;
+        m.bumpScale = tone.isWet ? 0.025 : 0;
+        m.needsUpdate = true;
+        return m;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+    });
+  }, [scene, compound, livery, rainBumpTex]);
+
+  return null;
 };
 
 export const RaceCar3D: React.FC<RaceCar3DProps> = (props) => {

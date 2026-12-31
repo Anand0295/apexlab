@@ -84,6 +84,11 @@ export interface LivePhysicsState {
   lastLapS: number | null;
   bestLapS: number | null;
   simTimeS: number;
+  inPitLane?: boolean;
+  pitPhase?: 'track' | 'entry' | 'box' | 'exit';
+  pitBoxTimerS?: number;
+  pitStopCount?: number;
+  pitRequested?: boolean;
 }
 
 export interface TelemetrySample {
@@ -95,6 +100,21 @@ export interface TelemetrySample {
   frTemp: number;
   rlTemp: number;
   rrTemp: number;
+}
+
+export interface TeamSpec {
+  id: LiveryId;
+  name: string;
+  shortName: string;
+  accent: string;
+  floorClMult: number;
+  wingClMult: number;
+  dragMult: number;
+  powerKw: number;
+  mechGripMult: number;
+  wearMult: number;
+  brakeMult: number;
+  summary: string;
 }
 
 export interface StrategyPlan {

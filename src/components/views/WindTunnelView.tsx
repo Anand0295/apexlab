@@ -29,7 +29,7 @@ export const WindTunnelView: React.FC<WindTunnelViewProps> = ({
   const [showForceArrows, setShowForceArrows] = useState(true);
   const [cameraMode, setCameraMode] = useState<TunnelCameraMode>('quarter');
 
-  const aero = computeAeroForces(setup, windSpeedKmh);
+  const aero = computeAeroForces(setup, windSpeedKmh, livery);
 
   return (
     <div className="center-viewport-stack">

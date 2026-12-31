@@ -228,7 +228,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   });
 
-  const aero = computeAeroForces(setup, windSpeedKmh);
+  const aero = computeAeroForces(setup, windSpeedKmh, livery);
   const frontArrowLen = Math.min(2.1, Math.max(0.25, aero.frontDownforceN / 4200));
   const rearArrowLen = Math.min(2.4, Math.max(0.25, aero.rearDownforceN / 4200));
   const dragArrowLen = Math.min(2.4, Math.max(0.25, aero.dragN / 2200));

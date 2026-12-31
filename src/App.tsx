@@ -110,9 +110,13 @@ export function App() {
   // Physics loop runs outside React state inside physicsRef
   const physicsRef = useRef<LivePhysicsState>(createInitialPhysicsState(BASELINE_SETUP));
   const setupRef = useRef<CarSetup>(setup);
+  const liveryRef = useRef<LiveryId>(livery);
   useEffect(() => {
     setupRef.current = setup;
   }, [setup]);
+  useEffect(() => {
+    liveryRef.current = livery;
+  }, [livery]);
 
   const [telemetrySnap, setTelemetrySnap] = useState<LivePhysicsState>(() =>
     createInitialPhysicsState(BASELINE_SETUP)
@@ -129,7 +133,7 @@ export function App() {
       const dt = Math.min((now - prev) / 1000, 0.05);
       prev = now;
       for (let i = 0; i < simSpeed; i++) {
-        stepRealTimeCar(physicsRef.current, dt, setupRef.current);
+        stepRealTimeCar(physicsRef.current, dt, setupRef.current, liveryRef.current);
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -322,7 +326,7 @@ export function App() {
             />
           )}
 
-          {view === 'strategy' && <StrategyView setup={setup} />}
+          {view === 'strategy' && <StrategyView setup={setup} livery={livery} />}
 
           {/* Live Graphs rendered directly beneath active view */}
           <TelemetryCharts history={history} setup={setup} />
