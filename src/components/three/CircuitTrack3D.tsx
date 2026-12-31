@@ -1,6 +1,6 @@
 import { Sky, useGLTF } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { stepRealTimeCar } from '../../sim/physicsModel';
 import {
@@ -36,7 +36,6 @@ interface CrowdSlot {
 const WORLD_URLS = {
   track: './models/world/RaceTrack.glb',
   grandstand: './models/world/kit_vip_grandstand.glb',
-  grandstandSmall: './models/world/grandStandCovered.glb',
   paddock: './models/world/kit_f1_paddock.glb',
   gantry: './models/world/kit_fia_gantry.glb',
   lightsArch: './models/world/overheadLights.glb',
@@ -48,6 +47,8 @@ const WORLD_URLS = {
   chopper: './models/world/bell_429_helicopter.glb',
   spectator: './models/world/football_spectator.glb',
 } as const;
+
+useGLTF.preload(WORLD_URLS.track);
 
 function minDistToTrack(x: number, z: number): number {
   let minD2 = Infinity;
@@ -76,43 +77,8 @@ function groundGlbClone(src: THREE.Object3D, scale = 1): THREE.Object3D {
   return c;
 }
 
-export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
-  setup,
-  livery,
-  cameraMode,
-  paused,
-  simSpeed,
-  physicsRef,
-}) => {
-  const { camera } = useThree();
-  const carRootRef = useRef<THREE.Group>(null);
-  const chopperRef = useRef<THREE.Group>(null);
-  const crowdInstRef = useRef<THREE.InstancedMesh>(null);
-
+const RealRaceTrackMesh: React.FC = () => {
   const raceTrackGltf = useGLTF(WORLD_URLS.track);
-  const grandstandGltf = useGLTF(WORLD_URLS.grandstand);
-  const paddockGltf = useGLTF(WORLD_URLS.paddock);
-  const gantryGltf = useGLTF(WORLD_URLS.gantry);
-  const lightsArchGltf = useGLTF(WORLD_URLS.lightsArch);
-  const floodlightGltf = useGLTF(WORLD_URLS.floodlight);
-  const tireBarrierGltf = useGLTF(WORLD_URLS.tireBarrier);
-  const flagGltf = useGLTF(WORLD_URLS.flagCheckers);
-  const alpineGltf = useGLTF(WORLD_URLS.alpine);
-  const pineGltf = useGLTF(WORLD_URLS.pine);
-  const chopperGltf = useGLTF(WORLD_URLS.chopper);
-  const spectatorGltf = useGLTF(WORLD_URLS.spectator);
-
-  const carPoseRef = useRef<CarLivePose>({
-    speedMs: 65,
-    brakePct: 0,
-    pitchRad: 0,
-    rollRad: 0,
-    steerRad: 0,
-    drsActive: false,
-    frontLockup: false,
-  });
-
-  // Prepare complete RaceTrack.glb circuit scene at true 1:1 track scale (x100 from 0.01 node scale)
   const circuitModel = useMemo(() => {
     const clone = raceTrackGltf.scene.clone(true);
     clone.scale.setScalar(100);
@@ -132,7 +98,25 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     return clone;
   }, [raceTrackGltf.scene]);
 
-  // Extract first Mesh Geometry + Material from spectator.glb for 60 FPS instanced crowd
+  return <primitive object={circuitModel} />;
+};
+
+const StadiumArchitectureAndCrowd: React.FC = () => {
+  const crowdInstRef = useRef<THREE.InstancedMesh>(null);
+  const crowdDummy = useMemo(() => new THREE.Object3D(), []);
+  const crowdTickRef = useRef(0);
+
+  const grandstandGltf = useGLTF(WORLD_URLS.grandstand);
+  const paddockGltf = useGLTF(WORLD_URLS.paddock);
+  const gantryGltf = useGLTF(WORLD_URLS.gantry);
+  const lightsArchGltf = useGLTF(WORLD_URLS.lightsArch);
+  const floodlightGltf = useGLTF(WORLD_URLS.floodlight);
+  const tireBarrierGltf = useGLTF(WORLD_URLS.tireBarrier);
+  const flagGltf = useGLTF(WORLD_URLS.flagCheckers);
+  const alpineGltf = useGLTF(WORLD_URLS.alpine);
+  const pineGltf = useGLTF(WORLD_URLS.pine);
+  const spectatorGltf = useGLTF(WORLD_URLS.spectator);
+
   const spectatorAsset = useMemo(() => {
     let geo: THREE.BufferGeometry | null = null;
     spectatorGltf.scene.traverse((obj) => {
@@ -143,12 +127,10 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     return geo;
   }, [spectatorGltf.scene]);
 
-  // Compute clearance-checked GLB placements around the downloaded RaceTrack.glb circuit
   const worldObjects = useMemo(() => {
     const propsGroup: THREE.Object3D[] = [];
     const crowdSlots: CrowdSlot[] = [];
 
-    // 1. FIA Start/Finish Gantry + 5-Red-Lights Arch at Start/Finish (u = 0)
     const s0 = TRACK_SAMPLES[0];
     const gantry = groundGlbClone(gantryGltf.scene, 0.72);
     gantry.position.x = s0.pos.x;
@@ -166,7 +148,6 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     lightsArch.rotation.y = Math.atan2(drsSample.tangent.x, drsSample.tangent.z) - Math.PI / 2;
     propsGroup.push(lightsArch);
 
-    // 2. Real F1 Paddock Complex along Main Straight pit zone
     const pMid = sampleTrackAt(0.015);
     const paddock = groundGlbClone(paddockGltf.scene, 0.85);
     paddock.position.x = pMid.pos.x + pMid.normal.x * 24;
@@ -176,7 +157,6 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
       propsGroup.push(paddock);
     }
 
-    // 3. Real Covered VIP Grandstands filled with instanced 3D Spectators from football_spectator.glb
     const standSpots = [
       { u: 0.04, side: -1, dist: 24 },
       { u: 0.19, side: 1, dist: 24 },
@@ -200,12 +180,11 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
       propsGroup.push(gs);
       placedStands.push({ x: sx, z: sz });
 
-      // Seat football_spectator.glb figures right on kit_vip_grandstand.glb GS_Seats rows!
       for (let tier = 0; tier < 6; tier++) {
         const ly = 3.25 + tier * 1.05;
         const lz = 4.6 - tier * 1.48;
         for (let lx = -17.5; lx <= 17.5; lx += 1.45) {
-          if (Math.abs(Math.round(lx * 7 + tier * 13)) % 9 === 0) continue;
+          if (Math.abs(Math.round(lx * 7 + tier * 11)) % 9 === 0) continue;
           const wx = sx + (Math.cos(yaw) * lx + Math.sin(yaw) * lz) * 0.95;
           const wz = sz + (-Math.sin(yaw) * lx + Math.cos(yaw) * lz) * 0.95;
           crowdSlots.push({ x: wx, y: 0.35 + (ly + 2.5) * 0.95, z: wz, phase: lx * 0.4 + tier });
@@ -213,7 +192,6 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
       }
     });
 
-    // 4. Real Stadium Floodlight Towers + Checkered Flags + Tire Barriers
     for (let i = 0; i < 10; i++) {
       const s = sampleTrackAt(i / 10);
       const sign = i % 2 === 0 ? 1 : -1;
@@ -229,11 +207,9 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
 
     [0.14, 0.45, 0.68].forEach((u) => {
       const s = sampleTrackAt(u);
-      const bx = s.pos.x + s.normal.x * 9.5;
-      const bz = s.pos.z + s.normal.z * 9.5;
       const tb = groundGlbClone(tireBarrierGltf.scene, 2.2);
-      tb.position.x = bx;
-      tb.position.z = bz;
+      tb.position.x = s.pos.x + s.normal.x * 9.5;
+      tb.position.z = s.pos.z + s.normal.z * 9.5;
       propsGroup.push(tb);
     });
 
@@ -243,7 +219,6 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
       propsGroup.push(fl);
     });
 
-    // 5. Real Sculpted Pine Trees around perimeter & Alpine Mountain Peaks ringing the Earth Horizon
     for (let i = 0; i < 65; i++) {
       const ang = (i * 2.39996) % 6.283;
       const rad = 75 + ((i * 43) % 185);
@@ -261,7 +236,7 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     for (let i = 0; i < 18; i++) {
       const ang = (i / 18) * Math.PI * 2;
       const rad = 320 + (i % 3) * 42;
-      const peak = groundGlbClone(alpineGltf.scene, 2.6 + (i % 4) * 0.5);
+      const peak = groundGlbClone(alpineGltf.scene, 2.4 + (i % 4) * 0.4);
       peak.position.x = 45 + Math.cos(ang) * rad;
       peak.position.z = 30 + Math.sin(ang) * rad;
       peak.rotation.y = ang + i * 0.5;
@@ -280,15 +255,6 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     pineGltf.scene,
     alpineGltf.scene,
   ]);
-
-  const chopperModel = useMemo(() => {
-    const c = chopperGltf.scene.clone(true);
-    c.scale.setScalar(0.55);
-    c.traverse((m) => {
-      if ((m as THREE.Mesh).isMesh) m.castShadow = true;
-    });
-    return c;
-  }, [chopperGltf.scene]);
 
   useEffect(() => {
     const inst = crowdInstRef.current;
@@ -314,31 +280,12 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }, [worldObjects.crowdSlots]);
 
-  const lookTargetVec = useMemo(() => new THREE.Vector3(), []);
-  const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
-  const crowdDummy = useMemo(() => new THREE.Object3D(), []);
-  const crowdTickRef = useRef(0);
-
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
-    const st = physicsRef.current;
-
-    if (!paused) {
-      for (let i = 0; i < simSpeed; i++) {
-        stepRealTimeCar(st, dt, setup);
-      }
-    }
-
-    const tClock = state.clock.elapsedTime;
-    if (chopperRef.current) {
-      const hAng = tClock * 0.14;
-      chopperRef.current.position.set(45 + Math.cos(hAng) * 140, 56 + Math.sin(tClock * 0.8) * 3, 30 + Math.sin(hAng) * 140);
-      chopperRef.current.rotation.y = -hAng + Math.PI;
-    }
-
     crowdTickRef.current += dt;
     if (crowdInstRef.current && worldObjects.crowdSlots.length && crowdTickRef.current > 0.04) {
       crowdTickRef.current = 0;
+      const tClock = state.clock.elapsedTime;
       const slots = worldObjects.crowdSlots;
       for (let i = 0; i < slots.length; i++) {
         const sl = slots[i];
@@ -349,6 +296,86 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
         crowdInstRef.current.setMatrixAt(i, crowdDummy.matrix);
       }
       crowdInstRef.current.instanceMatrix.needsUpdate = true;
+    }
+  });
+
+  return (
+    <>
+      {worldObjects.propsGroup.map((obj, idx) => (
+        <primitive key={idx} object={obj} />
+      ))}
+      {spectatorAsset && worldObjects.crowdSlots.length > 0 && (
+        <instancedMesh
+          ref={crowdInstRef}
+          args={[spectatorAsset, undefined, worldObjects.crowdSlots.length]}
+        >
+          <meshStandardMaterial roughness={0.8} />
+        </instancedMesh>
+      )}
+    </>
+  );
+};
+
+const BroadcastHelicopter: React.FC = () => {
+  const chopperRef = useRef<THREE.Group>(null);
+  const chopperGltf = useGLTF(WORLD_URLS.chopper);
+  const chopperModel = useMemo(() => {
+    const c = chopperGltf.scene.clone(true);
+    c.scale.setScalar(0.55);
+    c.traverse((m) => {
+      if ((m as THREE.Mesh).isMesh) m.castShadow = true;
+    });
+    return c;
+  }, [chopperGltf.scene]);
+
+  useFrame((state) => {
+    if (chopperRef.current) {
+      const tClock = state.clock.elapsedTime;
+      const hAng = tClock * 0.14;
+      chopperRef.current.position.set(45 + Math.cos(hAng) * 140, 56 + Math.sin(tClock * 0.8) * 3, 30 + Math.sin(hAng) * 140);
+      chopperRef.current.rotation.y = -hAng + Math.PI;
+    }
+  });
+
+  return (
+    <group ref={chopperRef} position={[45, 56, 30]}>
+      <primitive object={chopperModel} />
+    </group>
+  );
+};
+
+export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
+  setup,
+  livery,
+  cameraMode,
+  paused,
+  simSpeed,
+  physicsRef,
+}) => {
+  const { camera } = useThree();
+  const carRootRef = useRef<THREE.Group>(null);
+
+  const carPoseRef = useRef<CarLivePose>({
+    speedMs: 65,
+    brakePct: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    steerRad: 0,
+    drsActive: false,
+    frontLockup: false,
+  });
+
+  const lookTargetVec = useMemo(() => new THREE.Vector3(), []);
+  const desiredCamPos = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const st = physicsRef.current;
+
+    if (!paused) {
+      for (let i = 0; i < simSpeed; i++) {
+        stepRealTimeCar(st, dt, setup);
+      }
     }
 
     carPoseRef.current.speedMs = st.speedMs;
@@ -408,39 +435,28 @@ export const CircuitTrack3D: React.FC<CircuitTrack3DProps> = ({
       <directionalLight position={[-120, 160, -80]} intensity={1.75} castShadow color="#fff5e0" />
       <directionalLight position={[120, 60, 110]} intensity={0.45} color="#7dd3fc" />
 
-      {/* Outer Earth Ground extending beyond RaceTrack.glb apron */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[45, 0.4, 30]} receiveShadow>
         <circleGeometry args={[620, 48]} />
         <meshStandardMaterial color="#355c28" roughness={0.95} />
       </mesh>
 
-      {/* Complete Downloaded 3D Grand Prix Circuit GLB */}
-      <primitive object={circuitModel} />
+      <Suspense fallback={null}>
+        <RealRaceTrackMesh />
+      </Suspense>
 
-      {/* Downloaded Stadium, Paddock, FIA Gantry, Lights, Barriers, Trees & Mountain GLBs */}
-      {worldObjects.propsGroup.map((obj, idx) => (
-        <primitive key={idx} object={obj} />
-      ))}
+      <Suspense fallback={null}>
+        <StadiumArchitectureAndCrowd />
+      </Suspense>
 
-      {/* Real 3D Spectator Crowd GLBs Instanced inside Grandstands */}
-      {spectatorAsset && worldObjects.crowdSlots.length > 0 && (
-        <instancedMesh
-          ref={crowdInstRef}
-          args={[spectatorAsset, undefined, worldObjects.crowdSlots.length]}
-        >
-          <meshStandardMaterial roughness={0.8} />
-        </instancedMesh>
-      )}
+      <Suspense fallback={null}>
+        <BroadcastHelicopter />
+      </Suspense>
 
-      {/* Downloaded Bell 429 Broadcast Helicopter GLB */}
-      <group ref={chopperRef} position={[45, 56, 30]}>
-        <primitive object={chopperModel} />
-      </group>
-
-      {/* Downloaded Internet 3D F1 Race Car */}
-      <group ref={carRootRef}>
-        <RaceCar3D setup={setup} livery={livery} livePoseRef={carPoseRef} />
-      </group>
+      <Suspense fallback={null}>
+        <group ref={carRootRef}>
+          <RaceCar3D setup={setup} livery={livery} livePoseRef={carPoseRef} />
+        </group>
+      </Suspense>
     </>
   );
 };

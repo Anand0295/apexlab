@@ -1,6 +1,6 @@
 import { ContactShadows, Environment, Lightformer, OrbitControls, useGLTF } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
-import React, { useMemo } from 'react';
+import React, { Suspense, useMemo } from 'react';
 import * as THREE from 'three';
 import type { CarPartId, CarSetup, LiveryId } from '../../sim/types';
 import { CAR_PART_INFO } from '../three/carParts';
@@ -87,15 +87,19 @@ export const GarageView: React.FC<GarageViewProps> = ({
           </Environment>
 
           {/* Downloaded Real F1 Garage Bay GLB */}
-          <GarageBayModel />
+          <Suspense fallback={null}>
+            <GarageBayModel />
+          </Suspense>
 
-          <RaceCar3D
-            setup={setup}
-            livery={livery}
-            interactive
-            selectedPart={selectedPart}
-            onSelectPart={onSelectPart}
-          />
+          <Suspense fallback={null}>
+            <RaceCar3D
+              setup={setup}
+              livery={livery}
+              interactive
+              selectedPart={selectedPart}
+              onSelectPart={onSelectPart}
+            />
+          </Suspense>
 
           <ContactShadows
             position={[0, 0.01, 0]}
