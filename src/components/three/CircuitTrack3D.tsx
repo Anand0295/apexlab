@@ -360,13 +360,13 @@ const RivalRacePack: React.FC<{
     () => ALL_LIVERIES.filter((l) => l !== playerLivery),
     [playerLivery]
   );
-  const groupRefs = useRef<(THREE.Group | null)[]>([null, null, null]);
+  const g0 = useRef<THREE.Group>(null);
+  const g1 = useRef<THREE.Group>(null);
+  const g2 = useRef<THREE.Group>(null);
+  const pose0 = useRef<CarLivePose>({ speedMs: 68, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false });
+  const pose1 = useRef<CarLivePose>({ speedMs: 66, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false });
+  const pose2 = useRef<CarLivePose>({ speedMs: 64, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false });
   const clockRef = useRef(0);
-  const poseRefs = useRef<CarLivePose[]>([
-    { speedMs: 68, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false },
-    { speedMs: 66, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false },
-    { speedMs: 64, brakePct: 0, pitchRad: 0, rollRad: 0, steerRad: 0, drsActive: false, frontLockup: false },
-  ]);
   const lookVec = useMemo(() => new THREE.Vector3(), []);
 
   useFrame((_, rawDelta) => {
@@ -374,12 +374,14 @@ const RivalRacePack: React.FC<{
     if (!paused) clockRef.current += dt * simSpeed;
     const t = clockRef.current;
     const baseU = physicsRef.current.u;
+    const groups = [g0.current, g1.current, g2.current];
+    const poses = [pose0.current, pose1.current, pose2.current];
 
     rivals.forEach((_, idx) => {
-      const grp = groupRefs.current[idx];
-      if (!grp) return;
+      const grp = groups[idx];
+      const live = poses[idx];
+      if (!grp || !live) return;
 
-      // Dynamic battle spacing: slipstream pull-up on straights + inside dive in braking zones
       const battleWave = Math.sin(t * 0.42 + idx * 2.15) * 0.008;
       const rivalU = baseU + (idx === 0 ? 0.008 : idx === 1 ? -0.011 : -0.022) + battleWave;
       const weave = Math.sin(t * 0.95 + idx * 1.9) * 2.15 + (idx % 2 === 0 ? 1.25 : -1.25);
@@ -391,11 +393,10 @@ const RivalRacePack: React.FC<{
       lookVec.copy(rpNext.pos);
       grp.lookAt(lookVec.x, rp.pos.y + 0.02, lookVec.z);
 
-      const live = poseRefs.current[idx];
       const absC = Math.abs(rp.curvature);
       const inCorner = absC > 0.004;
       live.speedMs = inCorner ? Math.max(24, 72 - absC * 2800) : 86;
-      live.brakePct = inCorner && rpNext && Math.abs(rpNext.curvature) > absC ? 65 : 0;
+      live.brakePct = inCorner && Math.abs(rpNext.curvature) > absC ? 65 : 0;
       live.pitchRad = live.brakePct > 0 ? 0.024 : -0.008;
       live.rollRad = Math.max(-0.045, Math.min(0.045, rp.curvature * 1.9));
       live.steerRad = Math.max(-0.26, Math.min(0.26, rp.curvature * 11));
@@ -403,20 +404,14 @@ const RivalRacePack: React.FC<{
     });
   });
 
+  const groupRefs = [g0, g1, g2];
+  const poseRefs = [pose0, pose1, pose2];
+
   return (
     <>
       {rivals.map((rvLivery, idx) => (
-        <group
-          key={rvLivery}
-          ref={(el) => {
-            groupRefs.current[idx] = el;
-          }}
-        >
-          <RaceCar3D
-            setup={setup}
-            livery={rvLivery}
-            livePoseRef={{ current: poseRefs.current[idx] } as React.MutableRefObject<CarLivePose>}
-          />
+        <group key={rvLivery} ref={groupRefs[idx]}>
+          <RaceCar3D setup={setup} livery={rvLivery} livePoseRef={poseRefs[idx]} />
         </group>
       ))}
     </>
